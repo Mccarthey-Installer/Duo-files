@@ -39,17 +39,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val system = isSystemInDarkTheme()
             var dark by remember { mutableStateOf(prefs.getBoolean("dark", system)) }
-            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-                Surface(Modifier.fillMaxSize()) {
-                    Box(Modifier.safeDrawingPadding()) {
+            DuoTheme(dark) {
                         if (granted) Browser(dark) { dark = !dark; prefs.edit().putBoolean("dark", dark).apply() }
                         else Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                             Text("Dúo Files necesita acceso al almacenamiento para mostrar y administrar tus archivos. Sin ese permiso no puede funcionar.")
                             Spacer(Modifier.height(24.dp))
                             Button(onClick = ::ask) { Text("Conceder acceso") }
                         }
-                    }
-                }
             }
         }
     }

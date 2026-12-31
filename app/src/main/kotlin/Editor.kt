@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import app.duofiles.core.files.enterClearsDocument
+import app.duofiles.core.files.*
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
@@ -21,25 +21,37 @@ import java.nio.file.*
 
 /** Enter (físico o en pantalla) vacía el documento si está todo seleccionado. */
 class DuoEditor(context: Context) : CodeEditor(context) {
+    init {
+        // El teclado no puede leer ni reescribir el texto por tramos
+        props.disallowSuggestions = true
+    }
+
+    private fun allSelected(): Boolean {
+        val last = text.lineCount - 1
+        return text.length > 0 && cursor.leftLine == 0 && cursor.leftColumn == 0 &&
+            cursor.rightLine == last && cursor.rightColumn == text.getColumnCount(last)
+    }
+
+    /** Un solo borrado, que se puede deshacer. */
     private fun clearIfAll(): Boolean {
-        val length = text.length
-        if (!enterClearsDocument(true, cursor.left, cursor.right, length)) return false
-        text.delete(0, length)
+        if (!allSelected()) return false
+        val last = text.lineCount - 1
+        text.delete(0, 0, last, text.getColumnCount(last))
         return true
     }
-    private fun isEnter(e: KeyEvent) = e.action == KeyEvent.ACTION_DOWN &&
-        (e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+    private fun isEnter(code: Int) = code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        (isEnter(event) && clearIfAll()) || super.dispatchKeyEvent(event)
+        (event.action == KeyEvent.ACTION_DOWN && isEnter(event.keyCode) && clearIfAll()) || super.dispatchKeyEvent(event)
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val base = super.onCreateInputConnection(outAttrs) ?: return null
         return object : InputConnectionWrapper(base, true) {
+            private fun isBreak(v: CharSequence) = v.toString().let { it == "\n" || it == "\r\n" }
             override fun commitText(value: CharSequence, position: Int): Boolean =
-                (value.toString() == "\n" && clearIfAll()) || super.commitText(value, position)
-            override fun sendKeyEvent(event: KeyEvent): Boolean =
-                (isEnter(event) && clearIfAll()) || super.sendKeyEvent(event)
+                (isBreak(value) && clearIfAll()) || super.commitText(value, position)
+            override fun setComposingText(value: CharSequence, position: Int): Boolean =
+                (isBreak(value) && clearIfAll()) || super.setComposingText(value, position)
         }
     }
 }
@@ -60,7 +72,7 @@ private fun save(path: Path, value: String) {
 }
 
 @Composable
-fun Editor(path: Path, dark: Boolean, close: () -> Unit) {
+fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit) {
     val context = LocalContext.current
     val loaded = remember(path) { runCatching { read(path) } }
     var saved by remember(path) { mutableStateOf(loaded.getOrDefault("")) }
@@ -76,11 +88,12 @@ fun Editor(path: Path, dark: Boolean, close: () -> Unit) {
             Text(path.fileName.toString(), Modifier.weight(1f).padding(top = 14.dp), maxLines = 1)
             if (loaded.isSuccess) {
                 TextButton({ editor.selectAll() }) { Text("Todo") }
+                TextButton({ editor.undo() }) { Text("↶") }
                 TextButton({
                     val value = editor.text.toString()
-                    val result = runCatching { save(path, value) }
+                    val result = runCatching { save(path, value); exportTo?.let { FileOps().copy(path, it, Conflict.KEEP_BOTH) } }
                     if (result.isSuccess) saved = value
-                    Toast.makeText(context, result.exceptionOrNull()?.message ?: "Guardado", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, result.exceptionOrNull()?.message ?: if (exportTo == null) "Guardado" else "Copia guardada en Descargas", Toast.LENGTH_SHORT).show()
                 }) { Text("Guardar") }
             }
         }

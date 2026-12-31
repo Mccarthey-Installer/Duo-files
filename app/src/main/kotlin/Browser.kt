@@ -27,9 +27,12 @@ import kotlinx.coroutines.*
 
 class Panel(start: Path) {
     var dir by mutableStateOf(start)
+    var loaded by mutableStateOf<Path?>(null)
     var entries by mutableStateOf(listOf<Entry>())
     var selected by mutableStateOf(setOf<Path>())
-    val scroll = LazyListState()
+    val history = ArrayList<Path>()
+    private val positions = HashMap<Path, LazyListState>()
+    fun scroll(path: Path) = positions.getOrPut(path) { LazyListState() }
 }
 
 class BrowserModel(app: Application) : AndroidViewModel(app) {
@@ -38,24 +41,52 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var active by mutableStateOf(0)
     var busy by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
-    var editing by mutableStateOf<Path?>(null)
+    var viewing by mutableStateOf<Path?>(null)
+    var action by mutableStateOf<Action?>(null)
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    var index by mutableStateOf(listOf<Entry>())
+    var indexing by mutableStateOf(false)
+    private var indexJob: Job? = null
     private val cancel = AtomicBoolean()
     val ops = FileOps(cancelled = { cancel.get() })
+    fun cancelled() = cancel.get()
 
     init { refresh() }
 
-    fun open(p: Panel, dir: Path) { p.dir = dir; p.selected = emptySet(); p.entries = emptyList(); refresh() }
+    fun open(p: Panel, dir: Path, record: Boolean = true) {
+        if (record && dir != p.dir) p.history.add(p.dir)
+        p.dir = dir; p.selected = emptySet(); refresh()
+    }
+    fun back(p: Panel) {
+        if (p.history.isNotEmpty()) open(p, p.history.removeAt(p.history.lastIndex), false)
+        else if (p.dir != root) open(p, p.dir.parent, false)
+    }
 
     fun refresh() = panels.forEach { p ->
         viewModelScope.launch {
             val dir = p.dir
             val result = withContext(Dispatchers.IO) { runCatching { ops.list(dir) } }
             if (dir != p.dir) return@launch
-            p.entries = result.getOrDefault(emptyList())
+            p.entries = result.getOrDefault(emptyList()); p.loaded = dir
             p.selected = p.selected.filter { s -> p.entries.any { it.path == s } }.toSet()
             result.onFailure { message = "No se puede leer la carpeta: ${it.message}" }
         }
     }
+
+    fun search(from: Path) {
+        indexJob?.cancel(); index = emptyList(); indexing = true; searching = true
+        indexJob = viewModelScope.launch {
+            val job = coroutineContext[Job]!!
+            withContext(Dispatchers.IO) {
+                runCatching { indexTree(from, { !job.isActive }) { batch ->
+                    viewModelScope.launch { if (job.isActive) index = index + batch }
+                } }
+            }
+            indexing = false
+        }
+    }
+    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; index = emptyList() }
 
     fun run(block: () -> Unit) {
         if (busy) return
@@ -68,47 +99,35 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     fun cancel() = cancel.set(true)
 }
 
-private fun openFile(context: Context, path: Path) {
-    val file = path.toFile()
-    val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
-    try {
-        val uri = FileProvider.getUriForFile(context, "app.duofiles.manager.files", file)
-        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-    } catch (e: Exception) { Toast.makeText(context, "No se pudo abrir el archivo", Toast.LENGTH_SHORT).show() }
-}
-
-private val textTypes = setOf("txt", "sh", "json", "conf", "xml", "yaml", "yml", "log", "md", "ini", "cfg", "properties")
-
 @Composable
 fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     val m: BrowserModel = viewModel()
-    val context = LocalContext.current
     var single by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf<String?>(null) }
-    var deleting by remember { mutableStateOf(false) }
-    var transfer by remember { mutableStateOf<Boolean?>(null) } // true = mover
-    val editing = m.editing
-    if (editing != null) { Editor(editing, dark) { m.editing = null; m.refresh() }; return }
+    val viewing = m.viewing
+    if (viewing != null) { Viewer(viewing, dark) { m.viewing = null; m.refresh() }; return }
+    if (m.searching) { SearchScreen(m); return }
 
     val p = m.panels[m.active]
-    val other = m.panels[1 - m.active]
-    BackHandler(p.selected.isNotEmpty() || p.dir != m.root) {
-        if (p.selected.isNotEmpty()) p.selected = emptySet() else m.open(p, p.dir.parent)
+    BackHandler(p.selected.isNotEmpty() || p.history.isNotEmpty() || p.dir != m.root) {
+        if (p.selected.isNotEmpty()) p.selected = emptySet() else m.back(p)
     }
-
-    fun start(move: Boolean, conflict: Conflict) {
-        val items = p.selected.toList(); val dest = other.dir
-        p.selected = emptySet()
-        m.run { items.forEach { if (move) m.ops.move(it, dest, conflict) else m.ops.copy(it, dest, conflict) } }
-    }
-
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton({ val a = m.panels[0].dir; m.open(m.panels[0], m.panels[1].dir); m.open(m.panels[1], a) }) { Text("⇄ Intercambiar") }
-            TextButton({ single = !single }) { Text(if (single) "Doble panel" else "Un panel") }
-            TextButton({ m.active = 1 - m.active }) { Text("Panel ${m.active + 1}") }
-            TextButton({ m.refresh() }) { Text("Actualizar") }
-            TextButton(toggleTheme) { Text("Tema") }
+            if (p.selected.isEmpty()) {
+                TextButton({ m.search(p.dir) }) { Text("🔍 Buscar") }
+                TextButton({ m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }, enabled = !m.busy) { Text("＋ Carpeta") }
+                TextButton({
+                    val a = m.panels[0].dir; m.open(m.panels[0], m.panels[1].dir); m.open(m.panels[1], a)
+                }) { Text("⇄") }
+                TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
+                if (single) TextButton({ m.active = 1 - m.active }) { Text("Panel ${m.active + 1}") }
+                TextButton({ m.refresh() }) { Text("↻") }
+                TextButton(toggleTheme) { Text("Tema") }
+            } else {
+                TextButton({ p.selected = emptySet() }) { Text("✕ ${p.selected.size}") }
+                TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
+                TextButton({ m.action = m.actionFor(Op.MENU) }, enabled = !m.busy) { Text("⋮ Acciones") }
+            }
         }
         if (m.busy) Row {
             LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
@@ -118,81 +137,47 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
             m.panels.forEachIndexed { i, panel ->
                 if (!single || i == m.active) PanelView(panel, i == m.active, Modifier.weight(1f),
                     up = { m.active = i; if (panel.dir != m.root) m.open(panel, panel.dir.parent) },
+                    back = { m.active = i; m.back(panel) },
                     tap = { e ->
                         m.active = i
                         if (panel.selected.isNotEmpty()) panel.selected = panel.selected.toggle(e.path)
                         else if (e.isDirectory) m.open(panel, e.path)
-                        else if (e.path.toFile().extension.lowercase() in textTypes) m.editing = e.path
-                        else openFile(context, e.path)
+                        else if (kindOf(e.path) != null) m.viewing = e.path
+                        else m.action = Action(Op.OPEN_WITH, listOf(e.path), panel.dir, panel.dir)
                     },
-                    hold = { e -> m.active = i; panel.selected = panel.selected.toggle(e.path) })
+                    hold = { e -> m.active = i; panel.selected = panel.selected + e.path; if (!m.busy) m.action = m.actionFor(Op.MENU) })
             }
         }
-        val some = p.selected.isNotEmpty() && !m.busy
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton({ transfer = false }, enabled = some) { Text("Copiar") }
-            TextButton({ transfer = true }, enabled = some) { Text("Mover") }
-            TextButton({ naming = p.selected.first().fileName.toString() }, enabled = some && p.selected.size == 1) { Text("Renombrar") }
-            TextButton({ deleting = true }, enabled = some) { Text("Eliminar") }
-            TextButton({ naming = "" }, enabled = !m.busy) { Text("Nueva carpeta") }
-            TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Todo") }
-        }
     }
-
-    transfer?.let { move ->
-        AlertDialog(onDismissRequest = { transfer = null },
-            title = { Text(if (move) "Mover al otro panel" else "Copiar al otro panel") },
-            text = { Text("Destino: ${other.dir}\nSi ya existe un nombre:") },
-            confirmButton = { Column {
-                listOf("Conservar ambos" to Conflict.KEEP_BOTH, "Omitir" to Conflict.SKIP, "Reemplazar" to Conflict.REPLACE)
-                    .forEach { (label, c) -> TextButton({ transfer = null; start(move, c) }) { Text(label) } }
-                TextButton({ transfer = null }) { Text("Cancelar") }
-            } })
-    }
-    if (deleting) Confirm("¿Eliminar ${p.selected.size} elemento(s)? No se puede deshacer.", { deleting = false }) {
-        val items = p.selected.toList(); p.selected = emptySet()
-        m.run { items.forEach { m.ops.delete(it) } }
-    }
-    naming?.let { initial ->
-        var name by remember { mutableStateOf(initial) }
-        AlertDialog(onDismissRequest = { naming = null },
-            title = { Text(if (initial.isEmpty()) "Nueva carpeta" else "Renombrar") },
-            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
-            dismissButton = { TextButton({ naming = null }) { Text("Cancelar") } },
-            confirmButton = { TextButton({
-                naming = null
-                val target = p.selected.firstOrNull(); val dir = p.dir; p.selected = emptySet()
-                m.run { if (initial.isEmpty()) m.ops.createDir(dir, name) else m.ops.rename(target!!, name) }
-            }) { Text("Aceptar") } })
-    }
-    m.message?.let { AlertDialog(onDismissRequest = { m.message = null }, text = { Text(it) },
-        confirmButton = { TextButton({ m.message = null }) { Text("Cerrar") } }) }
+    Actions(m)
 }
 
 private fun Set<Path>.toggle(p: Path) = if (p in this) this - p else this + p
 
 @Composable
-fun Confirm(text: String, close: () -> Unit, yes: () -> Unit) = AlertDialog(
-    onDismissRequest = close, text = { Text(text) },
-    dismissButton = { TextButton(close) { Text("Cancelar") } },
-    confirmButton = { TextButton({ yes(); close() }) { Text("Aceptar") } })
-
-@Composable
-private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () -> Unit, tap: (Entry) -> Unit, hold: (Entry) -> Unit) {
+private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () -> Unit, back: () -> Unit, tap: (Entry) -> Unit, hold: (Entry) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(modifier.fillMaxHeight().padding(2.dp).border(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outlineVariant)) {
-        Text("↑ ${panel.dir}", Modifier.fillMaxWidth().clickable(onClick = up).padding(8.dp),
-            style = MaterialTheme.typography.labelMedium)
-        HorizontalDivider()
-        LazyColumn(state = panel.scroll) {
-            items(panel.entries) { e ->
+    Column(modifier.fillMaxHeight().padding(2.dp).border(1.dp, if (active) colors.primary else colors.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().background(if (active) colors.primaryContainer else colors.surfaceVariant)) {
+            Text("‹", Modifier.clickable(onClick = back).padding(12.dp), style = MaterialTheme.typography.titleLarge)
+            Text("↑ ${panel.dir}", Modifier.weight(1f).clickable(onClick = up).padding(8.dp),
+                style = MaterialTheme.typography.labelMedium)
+        }
+        if (panel.loaded == panel.dir) LazyColumn(state = panel.scroll(panel.dir)) {
+            items(panel.entries, key = { it.path.toString() }) { e ->
                 Column(Modifier.fillMaxWidth()
-                    .background(if (e.path in panel.selected) colors.primaryContainer else colors.surface)
+                    .background(if (e.path in panel.selected) colors.secondaryContainer else colors.surface)
                     .combinedClickable(onClick = { tap(e) }, onLongClick = { hold(e) }).padding(8.dp)) {
-                    Text("${if (e.isDirectory) "📁" else "📄"} ${e.path.fileName}", maxLines = 2, style = MaterialTheme.typography.bodyMedium)
-                    if (!e.isDirectory) Text("${(e.size + 1023) / 1024} KB", style = MaterialTheme.typography.labelSmall)
+                    Text("${icon(e)} ${e.path.name}", maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+                    if (!e.isDirectory) Text(sizeText(e.size), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
     }
 }
+
+fun icon(e: Entry) = if (e.isDirectory) "📁" else when (kindOf(e.path)) {
+    Kind.TEXT -> "📝"; Kind.IMAGE -> "🖼️"; Kind.MEDIA -> "🎬"; Kind.PDF -> "📕"
+    null -> if (e.path.ext in setOf("zip", "rar")) "🗜️" else "📄"
+}
+fun sizeText(b: Long) = if (b < 1024) "$b B" else if (b < 1048576) "${b / 1024} KB" else "%.1f MB".format(b / 1048576.0)
