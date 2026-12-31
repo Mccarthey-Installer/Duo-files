@@ -1,5 +1,5 @@
 # Dúo Files
-Gestor de archivos para Android con doble panel. Versión 0.2.2 (en desarrollo).
+Gestor de archivos para Android con doble panel. Versión 0.2.3 (en desarrollo).
 
 - `app/`: interfaz (Compose), permisos y editor.
 - `core/files/`: operaciones de archivos y pruebas.

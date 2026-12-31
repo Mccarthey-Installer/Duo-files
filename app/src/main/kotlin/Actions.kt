@@ -115,10 +115,10 @@ fun Actions(m: BrowserModel) {
                     isError = !validFileName(name), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
                 if (!validFileName(name)) Text("Android no admite estos signos: \\ / : * ? \" < > |",
                     style = MaterialTheme.typography.labelSmall)
-                OutlinedTextField(password, { password = it }, label = { Text("Clave opcional (2 a 10 dígitos)") }, singleLine = true,
+                OutlinedTextField(password, { password = it }, label = { Text("Clave opcional (2 a 32 caracteres)") }, singleLine = true,
                     isError = !validZipPassword(password), visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
-                if (password.isNotEmpty()) Text("Una clave numérica corta es fácil de adivinar. Si la olvidás, no se puede recuperar.",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                if (password.isNotEmpty()) Text("Las claves cortas son fáciles de adivinar. Si la olvidás, no se puede recuperar.",
                     style = MaterialTheme.typography.labelSmall)
                 TextButton({ toOther = !toOther; replace = false }) { Text("Guardar en: $folder (cambiar)") }
                 if (replace) Text("Ya existe un archivo con ese nombre.", color = MaterialTheme.colorScheme.error)

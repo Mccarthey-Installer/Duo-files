@@ -77,8 +77,10 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
     val loaded = remember(path) { runCatching { read(path) } }
     var saved by remember(path) { mutableStateOf(loaded.getOrDefault("")) }
     var leaving by remember { mutableStateOf(false) }
-    val editor = remember(path) { DuoEditor(context).apply { setText(saved); isLineNumberEnabled = true; isWordwrap = true } }
-    DisposableEffect(editor) { onDispose { editor.release() } }
+    val prefs = remember { context.getSharedPreferences("editor", Context.MODE_PRIVATE) }
+    val editor = remember(path) { DuoEditor(context).apply { setText(saved); isLineNumberEnabled = true; isWordwrap = true
+        setTextSizePx(prefs.getFloat("textPx", 21f * context.resources.displayMetrics.scaledDensity)) } }
+    DisposableEffect(editor) { onDispose { prefs.edit().putFloat("textPx", editor.textSizePx).apply(); editor.release() } }
     fun exit() { if (loaded.isSuccess && editor.text.toString() != saved) leaving = true else close() }
     BackHandler { exit() }
 

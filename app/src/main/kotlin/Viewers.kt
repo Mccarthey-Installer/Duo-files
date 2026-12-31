@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.duofiles.core.files.looksLikeText
@@ -52,6 +53,8 @@ fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
         Row {
             TextButton(close) { Text("← Volver") }
             Text(path.name, Modifier.weight(1f).padding(top = 14.dp), maxLines = 1)
+            val context = LocalContext.current
+            TextButton({ share(context, listOf(path)) }) { Text("📤 Compartir") }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (kind) {
@@ -74,7 +77,8 @@ private fun Gallery(start: Path, close: () -> Unit) {
     }
     val list = files ?: return
     val pager = rememberPagerState(list.indexOf(start).coerceAtLeast(0)) { list.size }
-    var bar by remember { mutableStateOf(false) }
+    var bar by remember { mutableStateOf(true) }
+    val context = LocalContext.current
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
             val file = list[page]
@@ -83,7 +87,8 @@ private fun Gallery(start: Path, close: () -> Unit) {
         }
         if (bar) Row(Modifier.fillMaxWidth().background(Color(0x99000000))) {
             TextButton(close) { Text("← Volver", color = Color.White) }
-            Text("${pager.currentPage + 1} / ${list.size}", Modifier.padding(14.dp), color = Color.White)
+            Text("${pager.currentPage + 1} / ${list.size}", Modifier.weight(1f).padding(14.dp), color = Color.White)
+            TextButton({ share(context, listOf(list[pager.currentPage])) }) { Text("📤 Compartir", color = Color.White) }
         }
     }
 }

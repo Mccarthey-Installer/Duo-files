@@ -165,11 +165,15 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
         }
         if (panel.loaded == panel.dir) LazyColumn(state = panel.scroll(panel.dir)) {
             items(panel.entries, key = { it.path.toString() }) { e ->
-                Column(Modifier.fillMaxWidth()
+                Row(Modifier.fillMaxWidth()
                     .background(if (e.path in panel.selected) colors.secondaryContainer else colors.surface)
-                    .combinedClickable(onClick = { tap(e) }, onLongClick = { hold(e) }).padding(8.dp)) {
-                    Text("${icon(e)} ${e.path.name}", maxLines = 2, style = MaterialTheme.typography.bodyMedium)
-                    if (!e.isDirectory) Text(sizeText(e.size), style = MaterialTheme.typography.labelSmall)
+                    .combinedClickable(onClick = { tap(e) }, onLongClick = { hold(e) }).padding(6.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Thumbnail(e)
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(e.path.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
+                        if (!e.isDirectory) Text(sizeText(e.size), style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }

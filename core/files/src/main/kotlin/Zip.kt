@@ -8,13 +8,13 @@ import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.CompressionMethod
 import net.lingala.zip4j.model.enums.EncryptionMethod
 
-fun validZipPassword(p: String) = p.isEmpty() || Regex("[0-9]{2,10}").matches(p)
+fun validZipPassword(p: String) = p.isEmpty() || p.length in 2..32
 
 /** Crea un ZIP (AES-256 si hay clave). Si falla o se cancela no deja restos. */
 fun compress(sources: List<Path>, output: Path, password: String = "", overwrite: Boolean = false,
              cancelled: () -> Boolean = { false }) {
     require(sources.isNotEmpty()) { "Nada que comprimir" }
-    require(validZipPassword(password)) { "La clave debe tener de 2 a 10 dígitos" }
+    require(validZipPassword(password)) { "La clave debe tener de 2 a 32 caracteres" }
     val outDir = output.parent.toRealPath()
     val target = outDir.resolve(output.fileName)
     sources.forEach {
