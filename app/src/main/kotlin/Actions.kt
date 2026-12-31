@@ -104,14 +104,17 @@ fun Actions(m: BrowserModel) {
             var toOther by remember { mutableStateOf(false) }
             var replace by remember { mutableStateOf(false) }
             val folder = if (toOther) a.other else a.dir
-            val valid = validZipPassword(password) && name.isNotBlank() && '/' !in name
+            val valid = validZipPassword(password) && validFileName(name)
             dialog("Comprimir en ZIP", if (replace) "Reemplazar" else "Comprimir", valid, onOk = {
                 val full = if (name.endsWith(".zip", true)) name else "$name.zip"
                 val output = folder.resolve(full)
                 if (Files.exists(output) && !replace) replace = true
                 else { val overwrite = replace; done(); m.run { compress(a.items, output, password, overwrite) { m.cancelled() } } }
             }) {
-                OutlinedTextField(name, { name = it; replace = false }, label = { Text("Nombre") }, singleLine = true)
+                OutlinedTextField(name, { name = it; replace = false }, label = { Text("Nombre") }, singleLine = true,
+                    isError = !validFileName(name), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
+                if (!validFileName(name)) Text("Android no admite estos signos: \\ / : * ? \" < > |",
+                    style = MaterialTheme.typography.labelSmall)
                 OutlinedTextField(password, { password = it }, label = { Text("Clave opcional (2 a 10 dígitos)") }, singleLine = true,
                     isError = !validZipPassword(password), visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))

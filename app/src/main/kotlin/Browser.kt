@@ -146,14 +146,13 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         else if (kindOf(e.path) != null || (e.path.ext != "apk" && looksLikeText(e.path))) m.viewing = e.path
                         else m.action = Action(Op.OPEN_WITH, listOf(e.path), panel.dir, panel.dir)
                     },
-                    hold = { e -> m.active = i; panel.selected = panel.selected + e.path; if (!m.busy) m.action = m.actionFor(Op.MENU) })
+                    hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path); if (!m.busy) m.action = m.actionFor(Op.MENU) })
             }
         }
     }
     Actions(m)
 }
 
-private fun Set<Path>.toggle(p: Path) = if (p in this) this - p else this + p
 
 @Composable
 private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () -> Unit, back: () -> Unit, tap: (Entry) -> Unit, hold: (Entry) -> Unit) {
