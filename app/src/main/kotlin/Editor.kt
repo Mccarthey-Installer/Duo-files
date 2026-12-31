@@ -22,8 +22,8 @@ import java.nio.file.*
 /** Enter (físico o en pantalla) vacía el documento si está todo seleccionado. */
 class DuoEditor(context: Context) : CodeEditor(context) {
     init {
-        // El teclado no puede leer ni reescribir el texto por tramos
-        props.disallowSuggestions = true
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
     }
 
     private fun allSelected(): Boolean {

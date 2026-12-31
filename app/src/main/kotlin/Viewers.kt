@@ -24,13 +24,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.duofiles.core.files.looksLikeText
 import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
 fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit) {
-    val kind = kindOf(path)
+    val kind = remember(path) { kindOf(path) ?: if (looksLikeText(path)) Kind.TEXT else null }
     if (kind == Kind.TEXT) { Editor(path, dark, exportTo, close); return }
     BackHandler(onBack = close)
     Column(Modifier.fillMaxSize()) {
@@ -51,7 +52,7 @@ fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
                         setVideoPath(path.toString())
                     }
                 }, Modifier.fillMaxSize(), onRelease = { it.stopPlayback() })
-                else -> Text("Formato sin visor")
+                else -> Text("Es un archivo binario: no se puede mostrar como texto.", Modifier.padding(16.dp))
             }
         }
     }

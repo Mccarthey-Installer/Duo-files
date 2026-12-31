@@ -2,6 +2,7 @@ package app.duofiles.core.files
 
 import java.nio.file.*
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.io.outputstream.ZipOutputStream
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.CompressionMethod
@@ -47,4 +48,40 @@ fun compress(sources: List<Path>, output: Path, password: String = "", overwrite
         }
         Files.move(temp, target, REPLACE_EXISTING)
     } finally { Files.deleteIfExists(temp) }
+}
+
+/** Extrae en una carpeta nueva dentro de destDir; no pisa nada ni deja restos si falla. */
+fun extract(zip: Path, destDir: Path, password: String = "", cancelled: () -> Boolean = { false }): Path {
+    val temp = Files.createTempDirectory(destDir, ".duo-")
+    try {
+        ZipFile(zip.toFile(), password.toCharArray()).use { file ->
+            val buffer = ByteArray(64 * 1024)
+            for (header in file.fileHeaders) {
+                if (cancelled()) throw Cancelled()
+                val out = temp.resolve(header.fileName).normalize()
+                require(out.startsWith(temp) && out != temp) { "El ZIP contiene una ruta no segura" }
+                if (header.isDirectory) { Files.createDirectories(out); continue }
+                require(!header.isEncrypted || password.isNotEmpty()) { "Este ZIP necesita clave" }
+                Files.createDirectories(out.parent)
+                file.getInputStream(header).use { input ->
+                    Files.newOutputStream(out).use { output ->
+                        while (true) {
+                            if (cancelled()) throw Cancelled()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                        }
+                    }
+                }
+            }
+        }
+        val base = zip.fileName.toString().substringBeforeLast('.').ifBlank { "extraido" }
+        val target = generateSequence(1) { it + 1 }
+            .map { destDir.resolve(if (it == 1) base else "$base ($it)") }
+            .first { !Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
+        return Files.move(temp, target)
+    } catch (e: net.lingala.zip4j.exception.ZipException) {
+        throw java.io.IOException(if (e.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD)
+            "Clave incorrecta" else "No se pudo extraer: ${e.message}")
+    } finally { if (Files.exists(temp)) FileOps().delete(temp) }
 }

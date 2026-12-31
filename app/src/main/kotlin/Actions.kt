@@ -20,10 +20,11 @@ import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-enum class Op { MENU, OPEN_WITH, NEW_FOLDER, COPY, MOVE, RENAME, ZIP, DELETE, INFO }
+enum class Op { MENU, OPEN_WITH, NEW_FOLDER, COPY, MOVE, RENAME, ZIP, EXTRACT, DELETE, INFO }
 data class Action(val op: Op, val items: List<Path>, val dir: Path, val other: Path)
 
-fun BrowserModel.actionFor(op: Op) = panels[active].let { Action(op, it.selected.toList(), it.dir, panels[1 - active].dir) }
+val Panel.visibleSelection get() = entries.map { it.path }.filter { it in selected }
+fun BrowserModel.actionFor(op: Op) = panels[active].let { Action(op, it.visibleSelection, it.dir, panels[1 - active].dir) }
 
 @Composable
 fun Actions(m: BrowserModel) {
@@ -52,12 +53,15 @@ fun Actions(m: BrowserModel) {
                 Text(one?.name ?: "${a.items.size} elementos", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleMedium)
                 if (one != null) row("📂  Abrir") {
                     if (folder) { done(); m.open(m.panels[m.active], one) }
-                    else if (kindOf(one) != null) { done(); m.viewing = one } else { openWith(context, one); done() }
+                    else if (one.ext == "zip") go(Op.EXTRACT)
+                    else if (kindOf(one) != null || (one.ext != "apk" && looksLikeText(one))) { done(); m.viewing = one }
+                    else { openWith(context, one); done() }
                 }
                 if (one != null && !folder) {
                     row("↗️  Abrir con…") { openWith(context, one); done() }
-                    if (kindOf(one) == Kind.TEXT) row("✏️  Editar") { done(); m.viewing = one }
+                    if (kindOf(one) == Kind.TEXT || (kindOf(one) == null && looksLikeText(one))) row("✏️  Editar") { done(); m.viewing = one }
                 }
+                if (a.items.all { it.ext == "zip" }) row("📦  Extraer") { go(Op.EXTRACT) }
                 row("📋  Copiar al otro panel") { go(Op.COPY) }
                 row("➡️  Mover al otro panel") { go(Op.MOVE) }
                 if (one != null) row("🔤  Renombrar") { go(Op.RENAME) }
@@ -115,6 +119,18 @@ fun Actions(m: BrowserModel) {
                     style = MaterialTheme.typography.labelSmall)
                 TextButton({ toOther = !toOther; replace = false }) { Text("Guardar en: $folder (cambiar)") }
                 if (replace) Text("Ya existe un archivo con ese nombre.", color = MaterialTheme.colorScheme.error)
+            }
+        }
+        Op.EXTRACT -> {
+            var password by remember { mutableStateOf("") }
+            var toOther by remember { mutableStateOf(false) }
+            val folder = if (toOther) a.other else a.dir
+            dialog("Extraer ZIP", "Extraer", true, onOk = {
+                done(); m.run { a.items.forEach { extract(it, folder, password) { m.cancelled() } } }
+            }) {
+                OutlinedTextField(password, { password = it }, label = { Text("Clave (si tiene)") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation())
+                TextButton({ toOther = !toOther }) { Text("Extraer en: $folder (cambiar)") }
             }
         }
         Op.INFO -> {

@@ -114,7 +114,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             if (p.selected.isEmpty()) {
-                TextButton({ m.search(p.dir) }) { Text("🔍 Buscar") }
+                TextButton({ m.search(m.root) }) { Text("🔍 Buscar") }
                 TextButton({ m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }, enabled = !m.busy) { Text("＋ Carpeta") }
                 TextButton({
                     val a = m.panels[0].dir; m.open(m.panels[0], m.panels[1].dir); m.open(m.panels[1], a)
@@ -124,7 +124,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                 TextButton({ m.refresh() }) { Text("↻") }
                 TextButton(toggleTheme) { Text("Tema") }
             } else {
-                TextButton({ p.selected = emptySet() }) { Text("✕ ${p.selected.size}") }
+                TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
                 TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
                 TextButton({ m.action = m.actionFor(Op.MENU) }, enabled = !m.busy) { Text("⋮ Acciones") }
             }
@@ -142,7 +142,8 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         m.active = i
                         if (panel.selected.isNotEmpty()) panel.selected = panel.selected.toggle(e.path)
                         else if (e.isDirectory) m.open(panel, e.path)
-                        else if (kindOf(e.path) != null) m.viewing = e.path
+                        else if (e.path.ext == "zip") m.action = Action(Op.EXTRACT, listOf(e.path), panel.dir, m.panels[1 - i].dir)
+                        else if (kindOf(e.path) != null || (e.path.ext != "apk" && looksLikeText(e.path))) m.viewing = e.path
                         else m.action = Action(Op.OPEN_WITH, listOf(e.path), panel.dir, panel.dir)
                     },
                     hold = { e -> m.active = i; panel.selected = panel.selected + e.path; if (!m.busy) m.action = m.actionFor(Op.MENU) })
@@ -178,6 +179,6 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
 
 fun icon(e: Entry) = if (e.isDirectory) "📁" else when (kindOf(e.path)) {
     Kind.TEXT -> "📝"; Kind.IMAGE -> "🖼️"; Kind.MEDIA -> "🎬"; Kind.PDF -> "📕"
-    null -> if (e.path.ext in setOf("zip", "rar")) "🗜️" else "📄"
+    null -> if (e.path.ext in setOf("zip", "rar")) "🗜️" else if (e.path.ext == "apk") "📦" else "📄"
 }
 fun sizeText(b: Long) = if (b < 1024) "$b B" else if (b < 1048576) "${b / 1024} KB" else "%.1f MB".format(b / 1048576.0)

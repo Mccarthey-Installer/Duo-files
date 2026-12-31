@@ -28,3 +28,16 @@ fun indexTree(root: Path, cancelled: () -> Boolean, batch: (List<Entry>) -> Unit
     })
     if (pending.isNotEmpty() && !cancelled()) batch(pending)
 }
+
+/** Prefijo; si empieza con punto, también por extensión (".apk"). */
+fun matchesQuery(name: String, query: String): Boolean =
+    matchesPrefix(name, query) || (query.length > 1 && query.startsWith(".") && name.endsWith(query, ignoreCase = true))
+
+/** true si los primeros 8 KB no tienen bytes nulos. */
+fun looksLikeText(path: Path): Boolean = try {
+    Files.newInputStream(path).use { input ->
+        val buffer = ByteArray(8192)
+        val n = input.read(buffer)
+        (0 until n).none { buffer[it] == 0.toByte() }
+    }
+} catch (e: IOException) { false }

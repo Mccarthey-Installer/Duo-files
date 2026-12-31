@@ -34,7 +34,7 @@ class OpenActivity : ComponentActivity() {
         name = name?.substringAfterLast('/')?.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "archivo"
         if (kindOf(File(name).toPath()) == null) {
             val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(intent.type ?: contentResolver.getType(uri) ?: "")
-            name += "." + (extension ?: if (intent.type?.startsWith("text/") == true) "txt" else "bin")
+            if (extension != null && extension != "bin") name += ".$extension"
         }
         val folder = File(cacheDir, "incoming").apply { deleteRecursively(); mkdirs() }
         val file = File(folder, name)
