@@ -44,6 +44,7 @@ fun SearchScreen(m: BrowserModel) {
                 Column(Modifier.fillMaxWidth().combinedClickable(
                     onClick = {
                         if (e.isDirectory) { m.closeSearch(); m.open(panel, e.path) }
+                        else if (isBackupName(e.path.name)) { reveal(e); m.action = Action(Op.MENU, listOf(e.path), e.path.parent, m.panels[1 - m.active].dir) }
                         else if (kindOf(e.path) != null) m.viewing = e.path
                         else if (e.path.ext == "apk") openWith(context, e.path)
                         else reveal(e)

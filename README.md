@@ -1,5 +1,10 @@
 # Dúo Files
-Gestor de archivos para Android con doble panel. Versión 0.2.3 (en desarrollo).
+Gestor de archivos para Android con doble panel. Versión 0.3.0 (en desarrollo).
+
+## Copias de seguridad (.bak)
+Antes de guardar en el editor o de reemplazar (copiar, mover o comprimir) se conserva lo anterior:
+`archivo.bak` es el primero y `archivo~2.bak`, `archivo~3.bak`… los siguientes. No se sobrescriben
+ni se borran solos. Se recuperan con «Restaurar original». Eliminar no crea respaldo.
 
 - `app/`: interfaz (Compose), permisos y editor.
 - `core/files/`: operaciones de archivos y pruebas.

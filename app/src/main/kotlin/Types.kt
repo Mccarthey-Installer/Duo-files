@@ -4,8 +4,10 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.webkit.MimeTypeMap
+import android.os.TransactionTooLargeException
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import app.duofiles.core.files.commonMime
 import java.nio.file.Path
 
 enum class Kind { TEXT, IMAGE, MEDIA, PDF }
@@ -23,8 +25,13 @@ fun kindOf(path: Path): Kind? = when (path.ext) {
 
 private fun mime(p: Path) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(p.ext) ?: "*/*"
 private fun uri(c: Context, p: Path) = FileProvider.getUriForFile(c, "app.duofiles.manager.files", p.toFile())
-private fun launch(c: Context, i: () -> Intent) = try { c.startActivity(i()) }
-    catch (e: Exception) { Toast.makeText(c, "No se pudo completar: ${e.message}", Toast.LENGTH_LONG).show() }
+private fun launch(c: Context, i: () -> Intent): Boolean = try { c.startActivity(i()); true }
+    catch (e: Exception) {
+        val text = if (e.cause is TransactionTooLargeException)
+            "Son demasiados archivos para que Android los envíe juntos. No se envió ninguno; podés comprimirlos en un ZIP."
+        else "No se pudo completar: ${e.message}"
+        Toast.makeText(c, text, Toast.LENGTH_LONG).show(); false
+    }
 
 fun openWith(c: Context, p: Path) = launch(c) {
     Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri(c, p), mime(p))
@@ -34,7 +41,7 @@ fun openWith(c: Context, p: Path) = launch(c) {
 fun share(c: Context, files: List<Path>) = launch(c) {
     val uris = ArrayList(files.map { uri(c, it) })
     val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
-    send.type = files.map { mime(it) }.distinct().singleOrNull() ?: "*/*"
+    send.type = commonMime(files.map { mime(it) })
     if (uris.size == 1) send.putExtra(Intent.EXTRA_STREAM, uris[0]) else send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
     send.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
     send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

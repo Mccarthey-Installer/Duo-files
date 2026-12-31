@@ -63,14 +63,6 @@ private fun read(path: Path): String {
     return value
 }
 
-private fun save(path: Path, value: String) {
-    val temp = Files.createTempFile(path.parent, ".duo-", ".tmp")
-    try {
-        Files.write(temp, value.toByteArray())
-        Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-    } finally { Files.deleteIfExists(temp) }
-}
-
 @Composable
 fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit) {
     val context = LocalContext.current
@@ -93,9 +85,15 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
                 TextButton({ editor.undo() }) { Text("↶") }
                 TextButton({
                     val value = editor.text.toString()
-                    val result = runCatching { save(path, value); exportTo?.let { FileOps().copy(path, it, Conflict.KEEP_BOTH) } }
+                    val result = runCatching {
+                        // Con exportTo se edita una copia temporal: el original queda intacto y no necesita .bak.
+                        if (exportTo == null) saveWithBackup(path, value.toByteArray())
+                        else { Files.write(path, value.toByteArray()); FileOps().copy(path, exportTo, Conflict.KEEP_BOTH); null }
+                    }
                     if (result.isSuccess) saved = value
-                    Toast.makeText(context, result.exceptionOrNull()?.message ?: if (exportTo == null) "Guardado" else "Copia guardada en Descargas", Toast.LENGTH_SHORT).show()
+                    val done = if (exportTo != null) "Copia guardada en Descargas"
+                        else (result.getOrNull() as? Path)?.let { "Guardado. Versión anterior en ${it.fileName}" } ?: "Guardado"
+                    Toast.makeText(context, result.exceptionOrNull()?.message ?: done, Toast.LENGTH_SHORT).show()
                 }) { Text("Guardar") }
             }
         }

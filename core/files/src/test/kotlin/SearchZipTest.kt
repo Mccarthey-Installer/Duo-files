@@ -37,7 +37,6 @@ class SearchZipTest {
         val root = Files.createTempDirectory("z")
         val src = Files.createDirectories(root.resolve("src"))
         assertThrows(IllegalArgumentException::class.java) { compress(listOf(src), src.resolve("o.zip")) }
-        assertThrows(IllegalArgumentException::class.java) { compress(listOf(src), root.resolve("o.zip"), "1") }
         assertThrows(Cancelled::class.java) { compress(listOf(src), root.resolve("o.zip"), cancelled = { true }) }
         assertEquals(1L, Files.list(root).use { it.count() })
     }

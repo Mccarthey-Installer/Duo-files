@@ -51,7 +51,7 @@ class FileOps(
         val temp = destDir.resolve(".duo-${UUID.randomUUID()}.tmp")
         try {
             copyTree(source, temp)
-            publish(temp, target)
+            publishKeepingBackup(temp, target)
         } finally {
             if (exists(temp)) FileOps().delete(temp)
         }
@@ -70,7 +70,7 @@ class FileOps(
         try {
             copyTree(source, temp)
             verify(source, temp)
-            publish(temp, target)
+            publishKeepingBackup(temp, target)
         } finally {
             if (exists(temp)) FileOps().delete(temp)
         }
@@ -89,6 +89,8 @@ class FileOps(
             Conflict.SKIP -> null
             Conflict.REPLACE -> if (real.startsWith(target)) null else target
             Conflict.KEEP_BOTH -> {
+                // "a.json.bak" repetido sigue la numeración de respaldos y se puede restaurar.
+                if (!Files.isDirectory(source)) originalName(name)?.let { return nextBackupPath(dir.resolve(it)) }
                 val dot = name.lastIndexOf('.').takeIf { it > 0 && !Files.isDirectory(source) } ?: name.length
                 generateSequence(2) { it + 1 }
                     .map { dir.resolve("${name.substring(0, dot)} ($it)${name.substring(dot)}") }
@@ -97,17 +99,7 @@ class FileOps(
         }
     }
 
-    /** Reemplaza sin perder el original si falla el último paso. */
-    private fun publish(temp: Path, target: Path) {
-        if (!exists(target)) { Files.move(temp, target); return }
-        val backup = target.resolveSibling(".duo-${UUID.randomUUID()}.bak")
-        Files.move(target, backup)
-        try { Files.move(temp, target) }
-        catch (e: IOException) { Files.move(backup, target); throw e }
-        FileOps().delete(backup)
-    }
-
-    private fun copyTree(source: Path, target: Path) {
+    internal fun copyTree(source: Path, target: Path) {
         Files.walkFileTree(source, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(d: Path, a: BasicFileAttributes): FileVisitResult {
                 check(); Files.createDirectory(target.resolve(source.relativize(d)))
@@ -129,21 +121,14 @@ class FileOps(
         })
     }
 
-    private fun verify(source: Path, copy: Path) {
+    internal fun verify(source: Path, copy: Path) {
         Files.walk(source).use { paths ->
             paths.filter { Files.isRegularFile(it) }.forEach {
                 val other = if (it == source) copy else copy.resolve(source.relativize(it))
-                if (!same(it, other)) throw IOException("La copia no coincide: $it")
+                if (!sameContent(it, other)) throw IOException("La copia no coincide: $it")
             }
         }
     }
-
-    private fun same(a: Path, b: Path): Boolean = Files.size(a) == Files.size(b) &&
-        Files.newInputStream(a).buffered().use { x -> Files.newInputStream(b).buffered().use { y ->
-            var c: Int
-            do { c = x.read() } while (c == y.read() && c >= 0)
-            c < 0
-        } }
 
     private fun child(parent: Path, name: String): Path {
         require(name.isNotBlank() && name != "." && name != ".." && '/' !in name) { "Nombre no válido" }

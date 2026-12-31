@@ -43,6 +43,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf<String?>(null)
     var viewing by mutableStateOf<Path?>(null)
     var action by mutableStateOf<Action?>(null)
+    var sharing by mutableStateOf<List<Path>?>(null)
     var searching by mutableStateOf(false)
     var query by mutableStateOf("")
     var index by mutableStateOf(listOf<Entry>())
@@ -106,6 +107,8 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     val viewing = m.viewing
     if (viewing != null) { Viewer(viewing, dark) { m.viewing = null; m.refresh() }; return }
     if (m.searching) { SearchScreen(m); return }
+    val sharing = m.sharing
+    if (sharing != null) { ShareScreen(m, sharing); return }
 
     val p = m.panels[m.active]
     BackHandler(p.selected.isNotEmpty() || p.history.isNotEmpty() || p.dir != m.root) {
@@ -142,6 +145,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         m.active = i
                         if (panel.selected.isNotEmpty()) panel.selected = panel.selected.toggle(e.path)
                         else if (e.isDirectory) m.open(panel, e.path)
+                        else if (isBackupName(e.path.name)) m.action = Action(Op.MENU, listOf(e.path), panel.dir, m.panels[1 - i].dir)
                         else if (e.path.ext == "zip") m.action = Action(Op.EXTRACT, listOf(e.path), panel.dir, m.panels[1 - i].dir)
                         else if (kindOf(e.path) != null || (e.path.ext != "apk" && looksLikeText(e.path))) m.viewing = e.path
                         else m.action = Action(Op.OPEN_WITH, listOf(e.path), panel.dir, panel.dir)
@@ -172,7 +176,9 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
                     Thumbnail(e)
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
                         Text(e.path.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
-                        if (!e.isDirectory) Text(sizeText(e.size), style = MaterialTheme.typography.labelSmall)
+                        if (isBackupName(e.path.name)) Text(if (e.isDirectory) "Copia de seguridad" else "Copia de seguridad · ${sizeText(e.size)}",
+                            style = MaterialTheme.typography.labelSmall, color = colors.tertiary)
+                        else if (!e.isDirectory) Text(sizeText(e.size), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -180,7 +186,8 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
     }
 }
 
-fun icon(e: Entry) = if (e.isDirectory) "📁" else when (kindOf(e.path)) {
+private val audio = setOf("mp3", "wav", "flac", "aac", "m4a", "ogg")
+fun icon(e: Entry) = if (isBackupName(e.path.name)) "🕘" else if (e.isDirectory) "📁" else if (e.path.ext in audio) "🎵" else when (kindOf(e.path)) {
     Kind.TEXT -> "📝"; Kind.IMAGE -> "🖼️"; Kind.MEDIA -> "🎬"; Kind.PDF -> "📕"
     null -> if (e.path.ext in setOf("zip", "rar")) "🗜️" else if (e.path.ext == "apk") "📦" else "📄"
 }

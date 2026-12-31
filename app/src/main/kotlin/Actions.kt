@@ -5,14 +5,12 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.duofiles.core.files.*
 import java.nio.file.Files
@@ -20,11 +18,25 @@ import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-enum class Op { MENU, OPEN_WITH, NEW_FOLDER, COPY, MOVE, RENAME, ZIP, EXTRACT, DELETE, INFO }
+enum class Op { MENU, OPEN_WITH, NEW_FOLDER, COPY, MOVE, RENAME, ZIP, EXTRACT, DELETE, INFO, RESTORE }
 data class Action(val op: Op, val items: List<Path>, val dir: Path, val other: Path)
 
 val Panel.visibleSelection get() = entries.map { it.path }.filter { it in selected }
 fun BrowserModel.actionFor(op: Op) = panels[active].let { Action(op, it.visibleSelection, it.dir, panels[1 - active].dir) }
+
+private fun menuIcon(item: MenuItem) = when (item) {
+    MenuItem.OPEN -> "📂"; MenuItem.SHARE -> "📤"; MenuItem.DELETE -> "🗑️"; MenuItem.MOVE -> "➡️"
+    MenuItem.COPY -> "📋"; MenuItem.COMPRESS -> "🗜️"; MenuItem.RENAME -> "🔤"; MenuItem.DUPLICATE -> "🧬"
+    MenuItem.EDIT -> "✏️"; MenuItem.INFO -> "ℹ️"; MenuItem.RESTORE -> "🕘"; MenuItem.OPEN_WITH -> "↗️"
+    MenuItem.EXTRACT -> "📦"; MenuItem.SELECT_MORE -> "☑️"
+}
+
+/** Las carpetas conservan su nombre entero ("v1.2"); a los archivos se les quita la extensión. */
+private fun defaultZipName(items: List<Path>): String {
+    val one = items.singleOrNull() ?: return "archivos.zip"
+    val base = if (Files.isDirectory(one)) one.name else one.name.substringBeforeLast('.').ifEmpty { one.name }
+    return "$base.zip"
+}
 
 @Composable
 fun Actions(m: BrowserModel) {
@@ -38,39 +50,74 @@ fun Actions(m: BrowserModel) {
 
     @Composable
     fun dialog(title: String, ok: String, enabled: Boolean, onOk: () -> Unit, body: @Composable ColumnScope.() -> Unit) =
-        AlertDialog(onDismissRequest = close, title = { Text(title) }, text = { Column(content = body) },
+        AlertDialog(onDismissRequest = close, title = { Text(title) }, text = { Column(Modifier.verticalScroll(rememberScrollState()), content = body) },
             dismissButton = { TextButton(close) { Text("Cancelar") } },
             confirmButton = { TextButton(onOk, enabled = enabled) { Text(ok) } })
 
     when (a.op) {
-        Op.MENU -> ModalBottomSheet(onDismissRequest = close) {
+        Op.MENU -> ModalBottomSheet(onDismissRequest = close,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
                 val one = a.items.singleOrNull()
-                val folder = one != null && Files.isDirectory(one)
-                @Composable
-                fun row(label: String, run: () -> Unit) =
-                    Text(label, Modifier.fillMaxWidth().clickable(onClick = run).padding(horizontal = 24.dp, vertical = 13.dp))
-                Text(one?.name ?: "${a.items.size} elementos", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleMedium)
-                if (one != null) row("📂  Abrir") {
-                    if (folder) { done(); m.open(m.panels[m.active], one) }
-                    else if (one.ext == "zip") go(Op.EXTRACT)
-                    else if (kindOf(one) != null || (one.ext != "apk" && looksLikeText(one))) { done(); m.viewing = one }
-                    else { openWith(context, one); done() }
+                val targets = a.items.map {
+                    val dir = Files.isDirectory(it)
+                    val editable = one != null && !dir && !isBackupName(it.name) &&
+                        (kindOf(it) == Kind.TEXT || (kindOf(it) == null && looksLikeText(it)))
+                    MenuTarget(it.name, dir, editable)
                 }
-                if (one != null && !folder) {
-                    row("↗️  Abrir con…") { openWith(context, one); done() }
-                    if (kindOf(one) == Kind.TEXT || (kindOf(one) == null && looksLikeText(one))) row("✏️  Editar") { done(); m.viewing = one }
+                fun choose(item: MenuItem) {
+                    when (item) {
+                        MenuItem.OPEN -> {
+                            val it = one!!
+                            if (Files.isDirectory(it)) { done(); m.open(m.panels[m.active], it) }
+                            else if (it.ext == "zip") go(Op.EXTRACT)
+                            else if (kindOf(it) != null || (it.ext != "apk" && looksLikeText(it))) { done(); m.viewing = it }
+                            else { openWith(context, it); done() }
+                        }
+                        // Con varios, primero se muestran todos; la selección se conserva si se vuelve atrás.
+                        MenuItem.SHARE -> if (one != null) { share(context, a.items); done() } else { m.sharing = a.items; close() }
+                        MenuItem.DELETE -> go(Op.DELETE)
+                        MenuItem.MOVE -> go(Op.MOVE)
+                        MenuItem.COPY -> go(Op.COPY)
+                        MenuItem.COMPRESS -> go(Op.ZIP)
+                        MenuItem.RENAME -> go(Op.RENAME)
+                        MenuItem.DUPLICATE -> { done(); m.run { a.items.forEach { m.ops.copy(it, it.parent, Conflict.KEEP_BOTH) } } }
+                        MenuItem.EDIT -> { done(); m.viewing = one }
+                        MenuItem.INFO -> go(Op.INFO)
+                        MenuItem.RESTORE -> go(Op.RESTORE)
+                        MenuItem.OPEN_WITH -> { openWith(context, one!!); done() }
+                        MenuItem.EXTRACT -> go(Op.EXTRACT)
+                        MenuItem.SELECT_MORE -> close()
+                    }
                 }
-                if (a.items.all { it.ext == "zip" }) row("📦  Extraer") { go(Op.EXTRACT) }
-                row("📋  Copiar al otro panel") { go(Op.COPY) }
-                row("➡️  Mover al otro panel") { go(Op.MOVE) }
-                if (one != null) row("🔤  Renombrar") { go(Op.RENAME) }
-                row("🧬  Duplicar") { done(); m.run { a.items.forEach { m.ops.copy(it, it.parent, Conflict.KEEP_BOTH) } } }
-                row("🗜️  Comprimir en ZIP") { go(Op.ZIP) }
-                if (a.items.none { Files.isDirectory(it) }) row("📤  Compartir") { share(context, a.items); done() }
-                row("ℹ️  Información") { go(Op.INFO) }
-                row("🗑️  Eliminar") { go(Op.DELETE) }
-                row("☑️  Seleccionar varios", close)
+                Text(one?.name ?: "${a.items.size} elementos", Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleMedium)
+                var previous: MenuItem? = null
+                menuFor(targets).forEach { item ->
+                    if (previous?.primary == true && !item.primary) HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    previous = item
+                    val color = if (item == MenuItem.DELETE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    Row(Modifier.fillMaxWidth().clickable { choose(item) }.heightIn(min = 48.dp).padding(horizontal = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(menuIcon(item), Modifier.width(40.dp))
+                        Text(item.label, color = color, style = if (item.primary) MaterialTheme.typography.titleMedium
+                            else MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+        Op.RESTORE -> {
+            val backup = a.items[0]
+            val original = originalName(backup.name)!!
+            val exists = Files.exists(backup.resolveSibling(original))
+            dialog("Restaurar original", if (exists) "Reemplazar" else "Restaurar", true, onOk = {
+                done(); m.run {
+                    restoreBackup(backup, exists) { m.cancelled() }
+                    m.message = "Se restauró “$original”. La copia de seguridad se conserva."
+                }
+            }) {
+                Text(if (exists) "Ya existe “$original”. Se reemplazará por el contenido de “${backup.name}”; antes, lo que tiene ahora se guardará como otra copia .bak."
+                    else "Se creará “$original” con el contenido de “${backup.name}”.")
             }
         }
         Op.OPEN_WITH -> { LaunchedEffect(a) { openWith(context, a.items[0]); close() } }
@@ -85,7 +132,7 @@ fun Actions(m: BrowserModel) {
                 confirmButton = { Column {
                     TextButton({ transfer(Conflict.KEEP_BOTH) }) { Text("Conservar ambos") }
                     TextButton({ transfer(Conflict.SKIP) }) { Text("Omitir") }
-                    TextButton({ transfer(Conflict.REPLACE) }) { Text("Reemplazar") }
+                    TextButton({ transfer(Conflict.REPLACE) }) { Text("Reemplazar (guarda .bak)") }
                     TextButton(close) { Text("Cancelar") }
                 } })
         }
@@ -97,31 +144,58 @@ fun Actions(m: BrowserModel) {
         }
         Op.DELETE -> dialog("¿Eliminar ${a.items.size} elemento(s)?", "Eliminar", true, onOk = {
             done(); m.run { a.items.forEach { m.ops.delete(it) } }
-        }) { Text(a.items.take(5).joinToString("\n") { it.name } + "\n\nNo se puede deshacer.") }
+        }) { Text("No se puede deshacer.\n\n" + a.items.joinToString("\n") { it.name }) }
         Op.ZIP -> {
-            var name by remember { mutableStateOf((a.items.singleOrNull()?.name?.substringBeforeLast('.') ?: "archivos") + ".zip") }
+            var name by remember { mutableStateOf(defaultZipName(a.items)) }
+            var protect by remember { mutableStateOf(false) }
             var password by remember { mutableStateOf("") }
+            var confirmation by remember { mutableStateOf("") }
             var toOther by remember { mutableStateOf(false) }
             var replace by remember { mutableStateOf(false) }
             val folder = if (toOther) a.other else a.dir
-            val valid = validZipPassword(password) && validFileName(name)
+            val full = if (name.endsWith(".zip", true)) name else "$name.zip"
+            val nameError = when {
+                !validFileName(name) -> "Android no admite estos signos: \\ / : * ? \" < > |"
+                full.toByteArray().size > 250 -> "El nombre es demasiado largo"
+                else -> null
+            }
+            val withFiles by produceState<Boolean?>(null, a) {
+                value = withContext(Dispatchers.IO) { runCatching { hasFiles(a.items) }.getOrDefault(true) }
+            }
+            val passwordProblem = if (protect) passwordError(password, confirmation) else null
+            val valid = nameError == null && (!protect || (withFiles == true && passwordProblem == null))
+            val small = MaterialTheme.typography.bodySmall
+            val error = MaterialTheme.colorScheme.error
             dialog("Comprimir en ZIP", if (replace) "Reemplazar" else "Comprimir", valid, onOk = {
-                val full = if (name.endsWith(".zip", true)) name else "$name.zip"
                 val output = folder.resolve(full)
                 if (Files.exists(output) && !replace) replace = true
-                else { val overwrite = replace; done(); m.run { compress(a.items, output, password, overwrite) { m.cancelled() } } }
+                else {
+                    val overwrite = replace; val key = if (protect) password else ""
+                    done(); m.run { compress(a.items, output, key, overwrite) { m.cancelled() } }
+                }
             }) {
-                OutlinedTextField(name, { name = it; replace = false }, label = { Text("Nombre") }, singleLine = true,
-                    isError = !validFileName(name), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text))
-                if (!validFileName(name)) Text("Android no admite estos signos: \\ / : * ? \" < > |",
-                    style = MaterialTheme.typography.labelSmall)
-                OutlinedTextField(password, { password = it }, label = { Text("Clave opcional (2 a 32 caracteres)") }, singleLine = true,
-                    isError = !validZipPassword(password), visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-                if (password.isNotEmpty()) Text("Las claves cortas son fáciles de adivinar. Si la olvidás, no se puede recuperar.",
-                    style = MaterialTheme.typography.labelSmall)
+                OutlinedTextField(name, { name = it.replace("\n", ""); replace = false }, Modifier.fillMaxWidth(),
+                    label = { Text("Nombre") }, maxLines = 6, isError = nameError != null)
+                if (nameError != null) Text(nameError, color = error, style = small)
+                else Text("Archivo de salida: $full", style = small)
                 TextButton({ toOther = !toOther; replace = false }) { Text("Guardar en: $folder (cambiar)") }
-                if (replace) Text("Ya existe un archivo con ese nombre.", color = MaterialTheme.colorScheme.error)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(protect, { protect = it; password = ""; confirmation = "" }, enabled = withFiles == true)
+                    Text("Proteger con contraseña")
+                }
+                if (withFiles == false) Text("No hay archivos que cifrar: las carpetas vacías no admiten contraseña.", style = small)
+                if (protect) {
+                    PasswordField(password, { password = it }, "Contraseña")
+                    PasswordField(confirmation, { confirmation = it }, "Confirmar contraseña",
+                        isError = confirmation.isNotEmpty() && password != confirmation)
+                    if (passwordProblem != null) Text(passwordProblem, style = small,
+                        color = if (confirmation.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else error)
+                    Text("Cifrado AES-256. Los nombres de los archivos quedan visibles y la contraseña no se puede recuperar. " +
+                        "El explorador de Windows no abre este cifrado; 7-Zip sí.", style = small)
+                    if (password.any { it.code > 126 }) Text("Con tildes, ñ o emojis, otras aplicaciones podrían no abrirlo.", style = small)
+                    if (password.length > 99) Text("Más de 99 caracteres: otras aplicaciones podrían no abrirlo.", style = small)
+                }
+                if (replace) Text("Ya existe un archivo con ese nombre. Si lo reemplazás, el anterior se guarda como .bak.", color = error)
             }
         }
         Op.EXTRACT -> {
@@ -131,8 +205,7 @@ fun Actions(m: BrowserModel) {
             dialog("Extraer ZIP", "Extraer", true, onOk = {
                 done(); m.run { a.items.forEach { extract(it, folder, password) { m.cancelled() } } }
             }) {
-                OutlinedTextField(password, { password = it }, label = { Text("Clave (si tiene)") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation())
+                PasswordField(password, { password = it }, "Contraseña (si tiene)")
                 TextButton({ toOther = !toOther }) { Text("Extraer en: $folder (cambiar)") }
             }
         }

@@ -1,20 +1,27 @@
 package app.duofiles.core.files
 
 import java.nio.file.*
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.io.outputstream.ZipOutputStream
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.CompressionMethod
 import net.lingala.zip4j.model.enums.EncryptionMethod
 
-fun validZipPassword(p: String) = p.isEmpty() || p.length in 2..32
+/** null si la contraseña sirve para comprimir; si no, el motivo. No se recorta ni se altera. */
+fun passwordError(password: String, confirmation: String): String? = when {
+    password.isEmpty() -> "Escribí la contraseña"
+    confirmation.isEmpty() -> "Repetí la contraseña"
+    password != confirmation -> "Las contraseñas no coinciden"
+    else -> null
+}
 
-/** Crea un ZIP (AES-256 si hay clave). Si falla o se cancela no deja restos. */
+/**
+ * Crea un ZIP (AES-256 si hay clave) y, con clave, lo vuelve a leer antes de publicarlo.
+ * Si reemplaza un ZIP anterior, este queda como .bak. Si falla o se cancela no deja restos.
+ */
 fun compress(sources: List<Path>, output: Path, password: String = "", overwrite: Boolean = false,
              cancelled: () -> Boolean = { false }) {
     require(sources.isNotEmpty()) { "Nada que comprimir" }
-    require(validZipPassword(password)) { "La clave debe tener de 2 a 32 caracteres" }
     val outDir = output.parent.toRealPath()
     val target = outDir.resolve(output.fileName)
     sources.forEach {
@@ -23,6 +30,9 @@ fun compress(sources: List<Path>, output: Path, password: String = "", overwrite
         require(real != target) { "El ZIP no puede reemplazar a su propio origen" }
     }
     if (!overwrite && Files.exists(target)) throw FileAlreadyExistsException(target.toString())
+    require(!Files.isDirectory(target)) { "Ya hay una carpeta con ese nombre" }
+    // Las carpetas no se cifran: sin archivos dentro, la contraseña no protegería nada.
+    require(password.isEmpty() || hasFiles(sources)) { "No hay archivos que proteger con contraseña" }
     val temp = Files.createTempFile(outDir, ".duo-", ".tmp")
     try {
         ZipOutputStream(Files.newOutputStream(temp), password.takeIf { it.isNotEmpty() }?.toCharArray()).use { zip ->
@@ -46,8 +56,26 @@ fun compress(sources: List<Path>, output: Path, password: String = "", overwrite
                 }
             }
         }
-        Files.move(temp, target, REPLACE_EXISTING)
+        if (password.isNotEmpty()) verifyEncrypted(temp, password, cancelled)
+        publishKeepingBackup(temp, target)
     } finally { Files.deleteIfExists(temp) }
+}
+
+fun hasFiles(sources: List<Path>) = sources.any { source ->
+    Files.walk(source).use { walk -> walk.anyMatch { Files.isRegularFile(it) } }
+}
+
+private fun verifyEncrypted(zip: Path, password: String, cancelled: () -> Boolean) {
+    ZipFile(zip.toFile(), password.toCharArray()).use { file ->
+        val buffer = ByteArray(64 * 1024)
+        for (header in file.fileHeaders) {
+            if (header.isDirectory) continue
+            if (!header.isEncrypted) throw java.io.IOException("Un archivo quedó sin cifrar: ${header.fileName}")
+            file.getInputStream(header).use { input ->
+                while (input.read(buffer) >= 0) if (cancelled()) throw Cancelled()
+            }
+        }
+    }
 }
 
 /** Extrae en una carpeta nueva dentro de destDir; no pisa nada ni deja restos si falla. */

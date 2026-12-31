@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.duofiles.core.files.looksLikeText
@@ -33,6 +34,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import app.duofiles.core.files.FileOps
@@ -83,13 +85,19 @@ private fun Gallery(start: Path, close: () -> Unit) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
             val file = list[page]
             if (kindOf(file) == Kind.IMAGE) Zoomable(file) { bar = !bar }
-            else Video(file, pager.settledPage == page)
+            else Video(file, pager.settledPage == page, endSpace = 88.dp)
         }
         if (bar) Row(Modifier.fillMaxWidth().background(Color(0x99000000))) {
             TextButton(close) { Text("← Volver", color = Color.White) }
             Text("${pager.currentPage + 1} / ${list.size}", Modifier.weight(1f).padding(14.dp), color = Color.White)
-            TextButton({ share(context, listOf(list[pager.currentPage])) }) { Text("📤 Compartir", color = Color.White) }
         }
+        // Fijo sobre el paginador: no se mueve con el zoom ni el deslizamiento.
+        FloatingActionButton(
+            onClick = { share(context, listOf(list[pager.currentPage])) },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            containerColor = Color(0x99000000), contentColor = Color.White,
+            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+        ) { Icon(painterResource(R.drawable.ic_share), "Compartir") }
     }
 }
 
@@ -125,7 +133,7 @@ private fun Zoomable(path: Path, tap: () -> Unit) {
 }
 
 @Composable
-private fun Video(path: Path, current: Boolean) {
+private fun Video(path: Path, current: Boolean, endSpace: Dp = 16.dp) {
     if (!current) {
         Box(Modifier.fillMaxSize(), Alignment.Center) { Text("▶", color = Color.Gray) }
         return
@@ -158,7 +166,7 @@ private fun Video(path: Path, current: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton({ toggle() }) { Text(if (playing) "⏸" else "▶", color = Color.White) }
             Slider(position.toFloat(), { position = it.toInt(); player?.seekTo(it.toInt()) },
-                Modifier.weight(1f).padding(end = 16.dp), valueRange = 0f..duration.coerceAtLeast(1).toFloat())
+                Modifier.weight(1f).padding(end = endSpace), valueRange = 0f..duration.coerceAtLeast(1).toFloat())
         }
     }
 }
