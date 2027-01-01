@@ -24,6 +24,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.duofiles.core.files.Entry
+import app.duofiles.core.files.usesDocIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -136,6 +137,8 @@ fun Thumbnail(entry: Entry, modifier: Modifier = Modifier.size(44.dp), side: Int
             if (entry.path.ext in videos) Text("▶", color = androidx.compose.ui.graphics.Color.White, fontSize = 22.sp)
         } else if (!entry.isDirectory && entry.path.ext in setOf("zip", "rar"))
             Image(painterResource(R.drawable.ic_zip), "Comprimido", Modifier.size(if (side > SIDE) 72.dp else 40.dp))
+        else if (!entry.isDirectory && usesDocIcon(entry.path.name))
+            Image(painterResource(R.drawable.ic_doc), "Documento", Modifier.size(if (side > SIDE) 72.dp else 40.dp))
         else Text(icon(entry), fontSize = if (side > SIDE) 56.sp else 30.sp)
     }
 }

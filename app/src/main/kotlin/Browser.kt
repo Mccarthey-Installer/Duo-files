@@ -36,6 +36,10 @@ class Panel(start: Path) {
     var selected by mutableStateOf(setOf<Path>())
     /** Nombres recién copiados o movidos a esta carpeta: en verde hasta salir de ella. */
     var arrived by mutableStateOf(setOf<String>())
+    /** Archivo o carpeta recién creado; se marca hasta abrirlo o salir de la carpeta. */
+    var created: String? = null
+    /** Nombre al que falta desplazar la lista. */
+    var scrollTo by mutableStateOf<String?>(null)
     /** No null mientras se navega dentro de un ZIP. */
     var zip by mutableStateOf<ZipView?>(null)
     val history = ArrayList<Path>()
@@ -78,7 +82,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
 
     fun open(p: Panel, dir: Path, record: Boolean = true) {
         if (record && dir != p.dir) p.history.add(p.dir)
-        if (dir != p.dir) p.arrived = emptySet()
+        if (dir != p.dir) { p.arrived = emptySet(); p.created = null; p.scrollTo = null }
         p.dir = dir; p.selected = emptySet(); closeZip(p); refresh()
     }
     fun back(p: Panel) {
@@ -118,6 +122,17 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
 
     fun markArrived(p: Panel, dir: Path, names: Collection<String>) {
         if (p.dir == dir) p.arrived = p.arrived.union(names)
+    }
+
+    fun showCreated(p: Panel, dir: Path, name: String) {
+        if (p.dir != dir) return
+        markArrived(p, dir, listOf(name)); p.created = name; p.scrollTo = name
+    }
+
+    /** Al abrir lo recién creado vuelve a su color normal. */
+    fun opened(p: Panel, name: String) {
+        if (p.created != name) return
+        p.created = null; p.arrived = p.arrived.filterNot { it == name }.toSet()
     }
 
     /** [after] corre también si la operación falla a medias o se cancela. */
@@ -163,6 +178,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                     back = { m.active = i; m.back(panel) },
                     tap = { e ->
                         m.active = i
+                        if (panel.selected.isEmpty()) m.opened(panel, e.path.name)
                         if (panel.selected.isNotEmpty()) panel.selected = panel.selected.toggle(e.path)
                         else if (e.isDirectory) m.open(panel, e.path)
                         else if (isBackupName(e.path.name)) m.action = Action(Op.MENU, listOf(e.path), panel.dir, m.panels[1 - i].dir)
@@ -207,6 +223,11 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
             Text("‹", Modifier.clickable(onClick = back).padding(12.dp), style = MaterialTheme.typography.titleLarge)
             Text("↑ ${panel.dir}", Modifier.weight(1f).clickable(onClick = up).padding(8.dp),
                 style = MaterialTheme.typography.labelMedium)
+        }
+        // Espera a que la lista ya incluya lo creado.
+        LaunchedEffect(panel.scrollTo, panel.entries) {
+            val at = panel.entries.indexOfFirst { it.path.name == panel.scrollTo }
+            if (at >= 0) { panel.scroll(panel.dir).scrollToItem(at); panel.scrollTo = null }
         }
         if (panel.loaded == panel.dir) LazyColumn(state = panel.scroll(panel.dir)) {
             items(panel.entries, key = { it.path.toString() }) { e ->

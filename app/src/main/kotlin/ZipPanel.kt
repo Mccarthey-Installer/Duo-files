@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import app.duofiles.core.files.*
@@ -126,7 +127,11 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
                 ).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Entrada solo para elegir el icono: el archivo no existe en disco.
                     val symbol = icon(Entry(zip.file.resolve(item.name), item.isDirectory, item.size, item.modified))
-                    Box(Modifier.size(44.dp), Alignment.Center) { Text(symbol, style = MaterialTheme.typography.headlineMedium) }
+                    Box(Modifier.size(44.dp), Alignment.Center) {
+                        if (!item.isDirectory && usesDocIcon(item.name))
+                            Image(painterResource(R.drawable.ic_doc), "Documento", Modifier.size(40.dp))
+                        else Text(symbol, style = MaterialTheme.typography.headlineMedium)
+                    }
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
                         Text(item.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
                         Text(detailLine(item.modified, item.size), style = MaterialTheme.typography.labelSmall)

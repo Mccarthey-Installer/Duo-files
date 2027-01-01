@@ -15,11 +15,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 
+/** Verde de todo lo que se marca. */
+val SelectGreen = Color(0xFF2E9E4F)
+
 @Composable
 fun SelectCircle(picked: Boolean) =
     Box(Modifier.padding(6.dp).size(26.dp).clip(CircleShape)
-        .background(if (picked) Color.White else Color(0x66000000)).border(2.dp, Color.White, CircleShape),
-        Alignment.Center) { if (picked) Text("✓", color = Color.Black) }
+        .background(if (picked) SelectGreen else Color(0x66000000)).border(2.dp, Color.White, CircleShape),
+        Alignment.Center) { if (picked) Text("✓", color = Color.White) }
 
 @Composable
 fun BarAction(icon: Int, label: String, onClick: () -> Unit) =

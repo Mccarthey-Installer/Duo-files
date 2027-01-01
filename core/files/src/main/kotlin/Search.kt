@@ -73,3 +73,9 @@ fun searchHits(index: List<Entry>, query: String, filter: SearchFilter? = null):
         .partition { it.isDirectory }
     return SearchHits(folders.sortedBy { it.path.fileName.toString().lowercase() }, files.sortedByDescending { it.modified })
 }
+
+/** La categoría solo aplica sin texto: al escribir se busca en todo lo indexado. */
+fun activeFilter(query: String, filter: SearchFilter?): SearchFilter? = if (query.isEmpty()) filter else null
+
+/** Archivos que se muestran con el icono azul de documento. */
+fun usesDocIcon(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in setOf("html", "htm", "sh")

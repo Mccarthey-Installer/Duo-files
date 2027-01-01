@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.duofiles.core.files.*
@@ -69,6 +70,7 @@ fun Actions(m: BrowserModel) {
                     when (item) {
                         MenuItem.OPEN -> {
                             val it = one!!
+                            m.opened(m.panels[m.active], it.name)
                             if (Files.isDirectory(it)) { done(); m.open(m.panels[m.active], it) }
                             else if (it.ext == "zip") { done(); m.openZip(m.panels[m.active], it) }
                             else if (kindOf(it) != null || (it.ext != "apk" && looksLikeText(it))) { done(); m.viewing = it }
@@ -82,7 +84,7 @@ fun Actions(m: BrowserModel) {
                         MenuItem.COMPRESS -> go(Op.ZIP)
                         MenuItem.RENAME -> go(Op.RENAME)
                         MenuItem.DUPLICATE -> { done(); m.run { a.items.forEach { m.ops.copy(it, it.parent, Conflict.KEEP_BOTH) } } }
-                        MenuItem.EDIT -> { done(); m.viewing = one }
+                        MenuItem.EDIT -> { m.opened(m.panels[m.active], one!!.name); done(); m.viewing = one }
                         MenuItem.INFO -> go(Op.INFO)
                         MenuItem.RESTORE -> go(Op.RESTORE)
                         MenuItem.OPEN_WITH -> { openWith(context, one!!); done() }
@@ -149,6 +151,12 @@ fun Actions(m: BrowserModel) {
         Op.NEW_FOLDER -> {
             var name by remember { mutableStateOf("") }
             val valid = validFileName(name)
+            fun create(make: () -> Path) {
+                var made: Path? = null
+                // Solo si se creó: la lista baja hasta lo nuevo y lo muestra en verde.
+                val panel = m.panels[m.active]
+                done(); m.run(after = { made?.let { m.showCreated(panel, a.dir, it.name) } }) { made = make() }
+            }
             AlertDialog(onDismissRequest = close, title = { Text("Crear") },
                 text = {
                     Column {
@@ -158,8 +166,8 @@ fun Actions(m: BrowserModel) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(close) { Text("CANCELAR") }
                             Spacer(Modifier.weight(1f))
-                            TextButton({ done(); m.run { m.ops.createFile(a.dir, name) } }, enabled = valid) { Text("ARCHIVO") }
-                            TextButton({ done(); m.run { m.ops.createDir(a.dir, name) } }, enabled = valid) { Text("CARPETA") }
+                            TextButton({ create { m.ops.createFile(a.dir, name) } }, enabled = valid) { Text("ARCHIVO") }
+                            TextButton({ create { m.ops.createDir(a.dir, name) } }, enabled = valid) { Text("CARPETA") }
                         }
                     }
                 },
@@ -203,7 +211,8 @@ fun Actions(m: BrowserModel) {
                 else Text("Archivo de salida: $full", style = small)
                 TextButton({ toOther = !toOther; replace = false }) { Text("Guardar en: $folder (cambiar)") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(protect, { protect = it; password = ""; confirmation = "" }, enabled = withFiles == true)
+                    Checkbox(protect, { protect = it; password = ""; confirmation = "" }, enabled = withFiles == true,
+                        colors = CheckboxDefaults.colors(checkedColor = SelectGreen, checkmarkColor = Color.White))
                     Text("Proteger con contraseña")
                 }
                 if (withFiles == false) Text("No hay archivos que cifrar: las carpetas vacías no admiten contraseña.", style = small)

@@ -54,17 +54,17 @@ fun SearchScreen(m: BrowserModel) {
     val chosenViews = remember { mutableStateMapOf<String, ViewSetting>() }
     // Consulta la categoría actual en el momento de usarse.
     fun view(): ViewSetting {
-        val key = viewKey(m.filter)
+        val key = viewKey(activeFilter(m.query, m.filter))
         return chosenViews[key] ?: savedView(key) { prefs.all[it] }
     }
     fun setView(next: ViewSetting) {
-        val key = viewKey(m.filter)
+        val key = viewKey(activeFilter(m.query, m.filter))
         chosenViews[key] = next
         prefs.edit().putString("view_$key", next.mode.name).putBoolean("viewLarge_$key", next.large).apply()
     }
     var choosing by remember { mutableStateOf(false) }
     val results by produceState(m.results, m.query, m.index, m.filter) {
-        val query = m.query; val index = m.index; val type = m.filter
+        val query = m.query; val index = m.index; val type = activeFilter(query, m.filter)
         value = withContext(Dispatchers.Default) {
             searchHits(index, query, type).let { Results(it.folders, it.files) }
         }
@@ -164,8 +164,11 @@ fun SearchScreen(m: BrowserModel) {
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
             SearchFilter.entries.forEach { type ->
-                FilterChip(m.filter == type, { m.filter = if (m.filter == type) null else type },
-                    { Text(type.label) })
+                // Con texto escrito ninguna queda marcada; tocar una borra el texto y la muestra.
+                FilterChip(activeFilter(m.query, m.filter) == type, {
+                    if (m.query.isNotEmpty()) { m.query = ""; m.filter = type }
+                    else m.filter = if (m.filter == type) null else type
+                }, { Text(type.label) })
             }
         }
         if (selecting) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -216,7 +219,7 @@ fun SearchScreen(m: BrowserModel) {
     if (choosing) ModalBottomSheet({ choosing = false }) {
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             // El título dice a qué categoría se le está cambiando la vista.
-            Text("Ver · ${m.filter?.label ?: "Todo"}", color = MaterialTheme.colorScheme.primary)
+            Text("Ver · ${activeFilter(m.query, m.filter)?.label ?: "Todo"}", color = MaterialTheme.colorScheme.primary)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 ViewMode.entries.forEach { v ->
                     Choice(view().mode == v, iconOf(v), v.label, 28) { setView(view().copy(mode = v)) }
