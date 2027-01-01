@@ -84,6 +84,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     /** Se conservan mientras dura la búsqueda para volver al mismo sitio tras cerrar el visor. */
     var results = Results()
     var zipPrompt by mutableStateOf<ZipPrompt?>(null)
+    var apkPrompt by mutableStateOf<Path?>(null)
     val zipCache: java.io.File = java.io.File(app.cacheDir, "incoming/zip")
     var indexing by mutableStateOf(false)
     private var indexJob: Job? = null
@@ -272,6 +273,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     }
     Actions(m)
     ZipPasswordDialog(m)
+    ApkDialog(m)
 }
 
 @Composable

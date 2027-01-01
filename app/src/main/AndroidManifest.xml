@@ -74,8 +74,9 @@
         <data android:mimeType="application/x-zip"/>
         <data android:mimeType="application/x-zip-compressed"/>
         <data android:mimeType="multipart/x-zip"/>
+        <data android:mimeType="application/vnd.android.package-archive"/>
       </intent-filter>
-      <!-- .bak y .zip sin tipo conocido: se reconocen por el nombre. -->
+      <!-- .bak, .zip y .apk sin tipo conocido: se reconocen por el nombre. -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -115,6 +116,22 @@
         <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.ZIP"/>
         <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.ZIP"/>
         <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\..*\\.ZIP"/>
+        <data android:pathPattern=".*\\.apk"/>
+        <data android:pathPattern=".*\\..*\\.apk"/>
+        <data android:pathPattern=".*\\..*\\..*\\.apk"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\.apk"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.apk"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.apk"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.apk"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\..*\\.apk"/>
+        <data android:pathPattern=".*\\.APK"/>
+        <data android:pathPattern=".*\\..*\\.APK"/>
+        <data android:pathPattern=".*\\..*\\..*\\.APK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\.APK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.APK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.APK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.APK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\..*\\.APK"/>
       </intent-filter>
     </activity>
     <provider android:name="androidx.core.content.FileProvider" android:authorities="app.duofiles.manager.files"

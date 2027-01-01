@@ -1,1 +1,1 @@
-<paths><external-path name="ext" path="."/><cache-path name="incoming" path="incoming/"/></paths>
+<paths><external-path name="ext" path="."/><cache-path name="incoming" path="incoming/"/><cache-path name="external" path="external-zip/"/></paths>
