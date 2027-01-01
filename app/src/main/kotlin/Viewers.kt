@@ -68,21 +68,25 @@ fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) ->
     val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     val delete = rememberDelete { deleted(it); close() }
+    var controls by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row {
             TextButton(close) { Text("← Volver") }
             Text(path.name, Modifier.weight(1f).padding(top = 14.dp), maxLines = 1)
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures { controls = !controls } }) {
             when (kind) {
                 Kind.PDF -> Pdf(path)
-                Kind.MEDIA -> Video(path, true, cover = true)
+                Kind.MEDIA -> Video(path, true, controls = controls, cover = true) { controls = !controls }
                 else -> Text("Es un archivo binario: no se puede mostrar como texto.", Modifier.padding(16.dp))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.SpaceBetween) {
-            if (canDelete) ViewerButton(R.drawable.ic_delete, "Eliminar") { confirm = true } else Spacer(Modifier)
-            ViewerButton(R.drawable.ic_share, "Compartir") { share(context, listOf(path)) }
+        // El alto queda reservado para que el contenido no salte al mostrar los botones.
+        Row(Modifier.fillMaxWidth().height(88.dp).padding(16.dp), Arrangement.SpaceBetween) {
+            if (controls) {
+                if (canDelete) ViewerButton(R.drawable.ic_delete, "Eliminar") { confirm = true } else Spacer(Modifier)
+                ViewerButton(R.drawable.ic_share, "Compartir") { share(context, listOf(path)) }
+            }
         }
     }
     if (confirm) ConfirmDelete(path, { confirm = false }) { delete(path) }
@@ -126,7 +130,7 @@ private fun Gallery(start: Path, canDelete: Boolean, immersive: Boolean, deleted
                 .getOrDefault(listOf(start))
         }
     }
-    var controls by remember { mutableStateOf(true) }
+    var controls by remember { mutableStateOf(false) }
     if (immersive) Immersive(controls)
     val list = files ?: return
     val pager = rememberPagerState(list.indexOf(start).coerceAtLeast(0)) { files?.size ?: 0 }
@@ -144,7 +148,7 @@ private fun Gallery(start: Path, canDelete: Boolean, immersive: Boolean, deleted
             if (kindOf(file) == Kind.IMAGE) Zoomable(file) { controls = !controls }
             else Video(file, pager.settledPage == page, controls = controls, bottomSpace = 88.dp) { controls = !controls }
         }
-        // Fijos sobre el paginador: no se mueven con el zoom ni el deslizamiento. Un toque los oculta.
+        // Fijos sobre el paginador: no se mueven con el zoom ni el deslizamiento. Un toque los muestra u oculta.
         if (controls) {
             if (canDelete) ViewerButton(R.drawable.ic_delete, "Eliminar",
                 Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(16.dp)) { pending = current() }
@@ -267,7 +271,7 @@ private fun Video(path: Path, current: Boolean, controls: Boolean = true, bottom
             }
         }, Modifier.fillMaxSize(), onRelease = { player?.stopPlayback(); player = null })
         art?.let { Image(it.asImageBitmap(), "Carátula", Modifier.fillMaxSize().padding(bottom = 64.dp), contentScale = ContentScale.Fit) }
-        // En la galería un toque muestra u oculta los controles; en música pausa.
+        // Un toque muestra u oculta los controles; se pausa con el botón.
         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { onTap?.invoke() ?: toggle() } })
         if (failed) Text("Este teléfono no puede reproducir el archivo", Modifier.align(Alignment.Center), color = Color.White)
         if (controls) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x66000000))
