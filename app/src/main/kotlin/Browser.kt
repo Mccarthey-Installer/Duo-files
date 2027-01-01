@@ -53,6 +53,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     val panels = listOf(Panel(root), Panel(root))
     var active by mutableStateOf(0)
     var busy by mutableStateOf(false)
+    /** Un solo panel: solo entonces se elige el destino en el explorador. */
+    var single by mutableStateOf(false)
     /** Copiar y mover no muestran barra de progreso. */
     var transferring = false
     var operations by mutableStateOf(0)
@@ -227,27 +229,39 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Doble panel: lo seleccionado va a la carpeta que está abierta en el otro panel. */
-    fun sendToOtherPanel(move: Boolean) {
-        if (busy) return
+    /** Carpeta abierta en el otro panel; null (con aviso) si ahí hay un ZIP, donde no se puede escribir. */
+    fun otherPanelFolder(): Path? {
+        val receiver = panels[1 - active]
+        if (receiver.zip == null) return receiver.dir
+        message = "El otro panel está dentro de un ZIP. Salí del ZIP y abrí la carpeta de destino."
+        return null
+    }
+
+    /** Doble panel: copiar o mover va directo a la carpeta abierta en el otro panel. */
+    fun sendToOtherPanel(items: List<Path>, move: Boolean) {
+        if (busy || items.isEmpty()) return
+        val to = otherPanelFolder() ?: return
         val source = panels[active]
         val receiver = panels[1 - active]
-        val items = source.visibleSelection
-        val to = receiver.dir
         when {
-            items.isEmpty() -> {}
-            receiver.zip != null -> message = "El otro panel está dentro de un ZIP. Salí del ZIP y abrí la carpeta de destino."
-            items.any { it.parent == to } -> message = "Los dos paneles están en la misma carpeta. Abrí en el otro panel la carpeta de destino."
+            items.any { it.parent == to } -> message = "El archivo ya está en la carpeta del otro panel. Abrí ahí otra carpeta."
             items.any { java.nio.file.Files.isDirectory(it) && to.startsWith(it) } ->
                 message = "Una carpeta no se puede ${if (move) "mover" else "copiar"} dentro de sí misma."
             else -> {
                 source.selected = emptySet()
                 transfer(items, to, move) { names ->
-                    markArrived(receiver, to, names)
-                    if (receiver.dir == to) receiver.scrollTo = names.firstOrNull()
+                    // Desde el buscador se sale para mostrar el panel que recibió.
+                    if (searching) { active = panels.indexOf(receiver); reveal(to, names) }
+                    else showArrived(receiver, to, names)
                 }
             }
         }
+    }
+
+    /** Marca en verde lo llegado a un panel y baja hasta ello. */
+    fun showArrived(p: Panel, dir: Path, names: List<String>) {
+        markArrived(p, dir, names)
+        if (p.dir == dir) p.scrollTo = names.firstOrNull()
     }
 
     fun showCreated(p: Panel, dir: Path, name: String) {
@@ -300,7 +314,6 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
 @Composable
 fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     val m: BrowserModel = viewModel()
-    var single by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val viewing = m.viewing
     // Al volver a la app se releen las carpetas (ya no hay botón de actualizar).
@@ -335,9 +348,9 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
             m.panels.forEachIndexed { i, panel ->
                 val zip = panel.zip
                 // Una sola línea entre los dos paneles; el activo se distingue por su encabezado.
-                if (!single && i > 0) VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
-                if (!single || i == m.active) if (zip != null) ZipPanel(m, panel, zip, i == m.active, Modifier.weight(1f)) { m.active = i }
-                else PanelView(panel, i == m.active, single, Modifier.weight(1f),
+                if (!m.single && i > 0) VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
+                if (!m.single || i == m.active) if (zip != null) ZipPanel(m, panel, zip, i == m.active, Modifier.weight(1f)) { m.active = i }
+                else PanelView(panel, i == m.active, m.single, Modifier.weight(1f),
                     up = { m.active = i; if (panel.dir != m.root) m.open(panel, panel.dir.parent) },
                     back = { m.active = i; m.back(panel) },
                     tap = { e ->
@@ -356,7 +369,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 TextButton({ m.focusSearch = true; m.search(m.root) }) { Text("🔍 Buscar") }
                 ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir) }
-                TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
+                TextButton({ m.single = !m.single }) { Text(if (m.single) "◫ Doble" else "▢ Uno") }
                 TextButton(toggleTheme) { Text("Tema") }
                 TextButton({ m.openRecents() }) { Text("Reciente") }
             }
@@ -365,10 +378,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                 TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
                 TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
             }
-            ActionBar(m, { p.visibleSelection }, act = {
-                // Con un solo panel se elige el destino en el explorador.
-                if (!single && (it == Op.MOVE || it == Op.COPY)) m.sendToOtherPanel(it == Op.MOVE)
-                else if (!m.busy) m.action = m.actionFor(it)
+            ActionBar(m, { p.visibleSelection }, act = { if (!m.busy) m.action = m.actionFor(it)
             }) {
                 val items = p.visibleSelection
                 val files = items.filter { !java.nio.file.Files.isDirectory(it) }
