@@ -171,7 +171,12 @@ fun Actions(m: BrowserModel) {
                 if (Files.exists(output) && !replace) replace = true
                 else {
                     val overwrite = replace; val key = if (protect) password else ""
-                    done(); m.run { compress(a.items, output, key, overwrite) { m.cancelled() } }
+                    var made = false
+                    // Solo si terminó bien: la lista baja hasta el ZIP y lo marca en verde, sin abrirlo.
+                    done(); m.run(after = { if (made) m.showZip(output) }) {
+                        compress(a.items, output, key, overwrite) { m.cancelled() }
+                        made = true
+                    }
                 }
             }) {
                 OutlinedTextField(name, { name = it.replace("\n", ""); replace = false }, Modifier.fillMaxWidth(),

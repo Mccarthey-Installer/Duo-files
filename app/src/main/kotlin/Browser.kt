@@ -205,6 +205,14 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         p.arrived = p.arrived.union(names); p.scrollTo = names.first()
     }
 
+    /** Si el ZIP quedó en la carpeta del otro panel, se muestra ahí y no se mueve el actual. */
+    fun showZip(zip: Path) {
+        val dir = zip.parent
+        val other = panels[1 - active]
+        if (!onePanel && panels[active].dir != dir && other.dir == dir && other.zip == null) active = 1 - active
+        reveal(dir, listOf(zip.name))
+    }
+
     /** Copia o mueve sin reemplazar nunca: si el nombre ya existe, quedan los dos. */
     fun transfer(items: List<Path>, to: Path, move: Boolean, done: (List<String>) -> Unit) {
         val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
