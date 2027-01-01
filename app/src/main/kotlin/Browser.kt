@@ -44,11 +44,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     val panels = listOf(Panel(root), Panel(root))
     var active by mutableStateOf(0)
     var busy by mutableStateOf(false)
-    var operations by mutableStateOf(0)
     var message by mutableStateOf<String?>(null)
     var viewing by mutableStateOf<Path?>(null)
-    /** Orden que se veía al abrir el visor; null = el de la carpeta. */
-    var viewingOrder: List<Path>? = null
     var action by mutableStateOf<Action?>(null)
     var sharing by mutableStateOf<List<Path>?>(null)
     var searching by mutableStateOf(false)
@@ -112,7 +109,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         busy = true; cancel.set(false)
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching(block) }.onFailure { message = it.message ?: it.toString() }
-            busy = false; operations++; FolderSizes.invalidate(); refresh()
+            busy = false; FolderSizes.invalidate(); refresh()
         }
     }
     fun cancel() = cancel.set(true)
@@ -124,8 +121,8 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     var single by remember { mutableStateOf(false) }
     val viewing = m.viewing
     if (viewing != null) { val temporary = viewing.startsWith(m.zipCache.toPath())
-        Viewer(viewing, dark, order = m.viewingOrder, exportTo = if (temporary) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath() else null,
-            deleted = { gone -> m.index = m.index.filterNot { it.path == gone } }) { m.viewing = null; m.viewingOrder = null; FolderSizes.invalidate(); m.refresh() }; return }
+        Viewer(viewing, dark, exportTo = if (temporary) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath() else null,
+            deleted = { gone -> m.index = m.index.filterNot { it.path == gone } }) { m.viewing = null; FolderSizes.invalidate(); m.refresh() }; return }
     if (m.searching) { SearchScreen(m); return }
     val sharing = m.sharing
     if (sharing != null) { ShareScreen(m, sharing); return }

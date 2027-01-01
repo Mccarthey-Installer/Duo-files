@@ -18,14 +18,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
-import java.nio.file.Files
-import java.nio.file.Path
 import app.duofiles.core.files.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,83 +59,46 @@ fun SearchScreen(m: BrowserModel) {
         m.results = value
     }
     val group = results.groups.firstOrNull { it.dir == m.openGroup }
-    var sort by remember { mutableStateOf(prefs.getString("sort", null) ?: "Fecha") }
-    var ascending by remember { mutableStateOf(prefs.getBoolean("sortUp", false)) }
-    fun <T> ordered(list: List<T>, name: (T) -> String, date: (T) -> Long, size: (T) -> Long): List<T> {
-        val sorted = when (sort) { "Nombre" -> list.sortedBy { name(it).lowercase() }; "Tamaño" -> list.sortedBy(size); else -> list.sortedBy(date) }
-        return if (ascending) sorted else sorted.asReversed()
-    }
-    fun sortFiles(list: List<Entry>) = ordered(list, { it.path.name }, { it.modified }, { it.size })
-    val files = remember(group, sort, ascending) { sortFiles(group?.files.orEmpty()) }
-    val groups = remember(results, sort, ascending) {
-        ordered(results.groups, { it.dir.name }, { g -> g.files.maxOf { it.modified } }, { g -> g.files.sumOf { it.size } })
-    }
-    var picked by remember(m.openGroup, m.filter, m.query) { mutableStateOf(setOf<Path>()) }
-    val selecting = picked.isNotEmpty()
-    val all = if (group != null) files.map { it.path } else results.folders.map { it.path } + groups.map { it.dir }
-    // Seleccionar una carpeta de resultados abarca solo los archivos encontrados en ella, no lo demás.
-    val chosen = if (group != null) files.map { it.path }.filter { it in picked }
-        else results.folders.map { it.path }.filter { it in picked } + groups.filter { it.dir in picked }.flatMap { g -> g.files.map { it.path } }
-    fun toggle(path: Path) { picked = if (path in picked) picked - path else picked + path }
-    // Tras borrar o mover se quitan de los resultados los que ya no existen.
-    val seen = remember { m.operations }
-    LaunchedEffect(m.operations) {
-        if (m.operations == seen) return@LaunchedEffect
-        picked = emptySet()
-        val old = m.index
-        val gone = withContext(Dispatchers.IO) { old.filterNot { Files.exists(it.path) }.map { it.path }.toSet() }
-        m.index = m.index.filterNot { it.path in gone }
-    }
-    val startDir = remember { panel.dir }
-    LaunchedEffect(panel.dir, panel.zip) { if (panel.dir != startDir || panel.zip != null) m.closeSearch() }
-    BackHandler { if (selecting) picked = emptySet() else if (group != null) m.openGroup = null else m.closeSearch() }
-    fun act(op: Op) {
-        if (chosen.isNotEmpty() && !m.busy) m.action = Action(op, chosen, chosen.first().parent, m.panels[1 - m.active].dir)
-    }
+    BackHandler { if (group != null) m.openGroup = null else m.closeSearch() }
 
     fun reveal(e: Entry) {
         m.closeSearch(); m.open(panel, e.path.parent); panel.selected = setOf(e.path); m.action = null
     }
     fun menu(e: Entry) {
-        m.action = Action(Op.MENU, listOf(e.path), e.path.parent, m.panels[1 - m.active].dir)
+        reveal(e); m.action = Action(Op.MENU, listOf(e.path), e.path.parent, m.panels[1 - m.active].dir)
     }
     fun open(e: Entry) {
         if (e.isDirectory) { m.closeSearch(); m.open(panel, e.path) }
         else if (isBackupName(e.path.name)) menu(e)
-        else if (kindOf(e.path) != null) {
-            // Al deslizar se sigue el mismo orden de la cuadrícula (más recientes primero).
-            m.viewingOrder = results.groups.firstOrNull { it.dir == e.path.parent }?.let { g -> sortFiles(g.files).map { it.path } }
-            m.viewing = e.path
-        }
+        else if (kindOf(e.path) != null) m.viewing = e.path
         else if (e.path.ext == "apk") openWith(context, e.path)
         else if (e.path.ext == "zip") { m.closeSearch(); m.open(panel, e.path.parent); m.openZip(panel, e.path) }
         else reveal(e)
     }
 
-    val density = LocalDensity.current
-    fun px(dp: Int) = with(density) { dp.dp.roundToPx() }
-    /** Un resultado o una carpeta con resultados, con la vista elegida. */
+    /** Un resultado (o una carpeta con resultados) con la vista elegida. */
     @Composable
-    fun cell(thumb: Entry, key: Path, name: String, count: Int?, folder: Boolean, click: () -> Unit) {
-        val mark = if (selecting) key in picked else null
-        val touch = Modifier.fillMaxWidth().combinedClickable(
-            onClick = { if (selecting) toggle(key) else click() }, onLongClick = { toggle(key) })
-        if (mode == ViewMode.GRID) {
-            if (folder) FolderCard(thumb, name, count, px(if (large) 130 else 100), mark, touch)
-            else FileTile(thumb, px(if (large) 100 else 80).coerceAtLeast(192), mark, touch)
+    fun cell(thumb: Entry, name: String, click: () -> Unit, hold: (() -> Unit)?, go: (() -> Unit)?) {
+        val touch = Modifier.fillMaxWidth().combinedClickable(onClick = click, onLongClick = hold)
+        // Píxeles de la miniatura según el tamaño en pantalla.
+        val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
+        if (mode == ViewMode.GRID) Column(touch, horizontalAlignment = Alignment.CenterHorizontally) {
+            Thumbnail(thumb, Modifier.fillMaxWidth().aspectRatio(1f), side)
+            Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall)
         } else Row(touch.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (mark != null) SelectCircle(mark)
-            Thumbnail(thumb, Modifier.size(if (large) 80.dp else 44.dp), px(if (large) 80 else 44).coerceAtLeast(192))
+            Thumbnail(thumb, Modifier.size(if (large) 80.dp else 44.dp), side)
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text(if (count == null) name else "$name ($count)")
-                if (count == null) Details(thumb)
-                if (mode == ViewMode.DETAIL) Text("${key.parent}", style = MaterialTheme.typography.bodySmall)
+                Text(name)
+                if (go != null) Details(thumb)
+                if (mode == ViewMode.DETAIL) Text("${thumb.path.parent}", style = MaterialTheme.typography.bodySmall)
             }
-            if (count == null && !selecting) TextButton({ reveal(thumb) }) { Text("Ir") }
+            if (go != null) TextButton(go) { Text("Ir") }
         }
     }
-    val fileColumns = GridCells.Fixed(if (mode != ViewMode.GRID) 1 else if (large) 4 else 5)
-    val folderColumns = GridCells.Fixed(if (mode != ViewMode.GRID) 1 else if (large) 3 else 4)
+    @Composable
+    fun result(e: Entry) = cell(e, e.path.name, { open(e) }, { menu(e) }, { reveal(e) })
+    val columns = if (mode == ViewMode.GRID) GridCells.Adaptive(if (large) 160.dp else 104.dp) else GridCells.Fixed(1)
 
     Column(Modifier.fillMaxSize()) {
         Row {
@@ -161,66 +120,23 @@ fun SearchScreen(m: BrowserModel) {
         }
         Text((if (m.indexing) "Buscando… " else "") + if (m.query.isEmpty() && m.filter == null) "${m.index.size} elementos" else "${results.count} resultados",
             Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelMedium)
-        if (selecting) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ picked = if (picked.size == all.size) emptySet() else all.toSet() }) { Text("Todo") }
-            Text("Se seleccionó ${picked.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton({ picked = emptySet() }) { Text("Cancelar") }
-        }
-        if (m.filter != null || m.query.isNotEmpty()) {
-            Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ m.closeSearch() }) { Text("🏠") }
-                    Text("›")
-                    TextButton({ m.openGroup = null }) { Text(m.filter?.label ?: "Resultados") }
-                    if (group != null) Text("›  ${group.dir.name}", Modifier.weight(1f), maxLines = 1, color = MaterialTheme.colorScheme.primary)
-                    else {
-                        Spacer(Modifier.weight(1f))
-                        Text(sizeText(results.groups.sumOf { g -> g.files.sumOf { it.size } }), Modifier.padding(end = 16.dp))
-                    }
-                }
+        if (group != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ m.openGroup = null }) { Text("← Carpetas") }
+                Text("${group.dir} (${group.files.size})", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
             }
-            Row(Modifier.fillMaxWidth(), Arrangement.End) {
-                TextButton({
-                    sort = when (sort) { "Fecha" -> "Nombre"; "Nombre" -> "Tamaño"; else -> "Fecha" }
-                    prefs.edit().putString("sort", sort).apply()
-                }) { Text("≡↓ $sort") }
-                TextButton({ ascending = !ascending; prefs.edit().putBoolean("sortUp", ascending).apply() }) {
-                    Text(if (ascending) "↑" else "↓")
-                }
+            LazyVerticalGrid(columns, state = m.groupScroll.getOrPut(group.dir) { LazyGridState() }, contentPadding = PaddingValues(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(group.files, key = { it.path.toString() }) { result(it) }
             }
-        }
-        if (m.busy) Row(verticalAlignment = Alignment.CenterVertically) {
-            LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
-            TextButton({ m.cancel() }) { Text("Cancelar") }
-        }
-        if (group != null) LazyVerticalGrid(fileColumns, Modifier.weight(1f), m.groupScroll.getOrPut(group.dir) { LazyGridState() },
-            PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(files, key = { it.path.toString() }) { e -> cell(e, e.path, e.path.name, null, false) { open(e) } }
-        } else LazyVerticalGrid(folderColumns, Modifier.weight(1f), m.gridState, PaddingValues(8.dp),
+        } else LazyVerticalGrid(columns, state = m.gridState, contentPadding = PaddingValues(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(results.folders, key = { "d" + it.path }) { e -> cell(e, e.path, e.path.name, null, true) { open(e) } }
-            items(groups, key = { "g" + it.dir }) { g ->
-                cell(sortFiles(g.files).first(), g.dir, g.dir.name, g.files.size, true) { m.openGroup = g.dir }
-            }
-        }
-        if (selecting) Surface(Modifier.fillMaxWidth().padding(8.dp), RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant) {
-            Row(horizontalArrangement = Arrangement.SpaceEvenly) {
-                if (group != null) {
-                    BarAction(null, "→", "Mover") { act(Op.MOVE) }
-                    BarAction(null, "⧉", "Copiar") { act(Op.COPY) }
-                } else BarAction(null, "ⓘ", "Detalles") { act(Op.INFO) }
-                BarAction(R.drawable.ic_share, "", "Compartir") {
-                    val shareable = chosen.filter { !Files.isDirectory(it) }
-                    if (shareable.isNotEmpty()) share(context, shareable)
-                }
-                BarAction(R.drawable.ic_delete, "", "Eliminar") { act(Op.DELETE) }
-                BarAction(null, "⋮", "Más") { act(Op.MENU) }
+            items(results.folders, key = { "d" + it.path }) { result(it) }
+            items(results.groups, key = { "g" + it.dir }) { g ->
+                cell(g.files.first(), "${g.dir.name} (${g.files.size})", { m.openGroup = g.dir }, null, null)
             }
         }
     }
-    Actions(m)
     if (choosing) ModalBottomSheet({ choosing = false }) {
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             Text("Ver", color = MaterialTheme.colorScheme.primary)
