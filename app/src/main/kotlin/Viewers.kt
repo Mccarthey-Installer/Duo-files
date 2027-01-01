@@ -12,11 +12,8 @@ import android.widget.ImageView
 import android.widget.VideoView
 import android.app.Activity
 import android.view.Gravity
-import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
@@ -59,12 +56,12 @@ import kotlinx.coroutines.withContext
 private fun isVisual(p: Path) = kindOf(p) == Kind.IMAGE || p.ext in setOf("mp4", "mkv", "webm", "3gp", "mov")
 
 @Composable
-fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) -> Unit = {}, immersive: Boolean = true, close: () -> Unit) {
+fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) -> Unit = {}, immersive: Boolean = true, order: List<Path>? = null, close: () -> Unit) {
     val kind = remember(path) { kindOf(path) ?: if (looksLikeText(path)) Kind.TEXT else null }
     if (kind == Kind.TEXT) { Editor(path, dark, exportTo, close); return }
     BackHandler(onBack = close)
     val canDelete = exportTo == null
-    if (isVisual(path)) { Gallery(path, canDelete, immersive, deleted, close); return }
+    if (isVisual(path)) { Gallery(path, order, canDelete, immersive, deleted, close); return }
     val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     val delete = rememberDelete { deleted(it); close() }
@@ -122,16 +119,16 @@ private fun rememberDelete(done: (Path) -> Unit): (Path) -> Unit {
 
 /** Desliza entre las imágenes y vídeos de la carpeta, en el mismo orden que el explorador. */
 @Composable
-private fun Gallery(start: Path, canDelete: Boolean, immersive: Boolean, deleted: (Path) -> Unit, close: () -> Unit) {
+private fun Gallery(start: Path, order: List<Path>?, canDelete: Boolean, immersive: Boolean, deleted: (Path) -> Unit, close: () -> Unit) {
     var files by remember(start) { mutableStateOf<List<Path>?>(null) }
     LaunchedEffect(start) {
         files = withContext(Dispatchers.IO) {
-            runCatching { FileOps().list(start.parent).map { it.path }.filter { isVisual(it) } }
+            runCatching { (order ?: FileOps().list(start.parent).map { it.path }).filter { isVisual(it) } }
                 .getOrDefault(listOf(start))
         }
     }
     var controls by remember { mutableStateOf(false) }
-    if (immersive) Immersive(controls)
+    if (immersive) Immersive()
     val list = files ?: return
     val pager = rememberPagerState(list.indexOf(start).coerceAtLeast(0)) { files?.size ?: 0 }
     var pending by remember { mutableStateOf<Path?>(null) }
@@ -142,7 +139,8 @@ private fun Gallery(start: Path, canDelete: Boolean, immersive: Boolean, deleted
         if (rest.isEmpty()) close() else files = rest
     }
     fun current() = list.getOrNull(pager.currentPage.coerceAtMost(list.lastIndex))
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // Con las barras de Android siempre visibles, el contenido queda entre ellas.
+    Box(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
         HorizontalPager(pager, Modifier.fillMaxSize(), key = { files?.getOrNull(it)?.toString() ?: it }) { page ->
             val file = list.getOrNull(page) ?: return@HorizontalPager
             if (kindOf(file) == Kind.IMAGE) Zoomable(file) { controls = !controls }
@@ -161,35 +159,19 @@ private fun Gallery(start: Path, canDelete: Boolean, immersive: Boolean, deleted
     pending?.let { target -> ConfirmDelete(target, { pending = null }) { delete(target) } }
 }
 
-/**
- * Toda la pantalla: sin barra de estado y usando también la zona de la cámara.
- * La barra de navegación aparece encima (sin quitar espacio) junto con los botones.
- */
+/** Fondo negro de borde a borde. Las barras de Android (estado y teclas) nunca se ocultan. */
 @Composable
-private fun Immersive(showNavigation: Boolean) {
+private fun Immersive() {
     val view = LocalView.current
     val full = LocalFullscreen.current
     val window = (view.context as? Activity)?.window ?: return
-    val bars = remember(window) { WindowCompat.getInsetsController(window, view) }
     DisposableEffect(window) {
-        val cutout = if (Build.VERSION.SDK_INT >= 28) window.attributes.layoutInDisplayCutoutMode else 0
         full.value = true
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
-        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.hide(WindowInsetsCompat.Type.statusBars())
         onDispose {
-            bars.show(WindowInsetsCompat.Type.systemBars())
-            if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = cutout }
             WindowCompat.setDecorFitsSystemWindows(window, true)
             full.value = false
         }
-    }
-    LaunchedEffect(showNavigation) {
-        if (showNavigation) bars.show(WindowInsetsCompat.Type.navigationBars())
-        else bars.hide(WindowInsetsCompat.Type.navigationBars())
     }
 }
 

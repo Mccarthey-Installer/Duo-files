@@ -70,7 +70,11 @@ fun SearchScreen(m: BrowserModel) {
     fun open(e: Entry) {
         if (e.isDirectory) { m.closeSearch(); m.open(panel, e.path) }
         else if (isBackupName(e.path.name)) menu(e)
-        else if (kindOf(e.path) != null) m.viewing = e.path
+        else if (kindOf(e.path) != null) {
+            // Al deslizar se sigue el mismo orden de la cuadrícula (más recientes primero).
+            m.viewingOrder = results.groups.firstOrNull { it.dir == e.path.parent }?.files?.map { it.path }
+            m.viewing = e.path
+        }
         else if (e.path.ext == "apk") openWith(context, e.path)
         else if (e.path.ext == "zip") { m.closeSearch(); m.open(panel, e.path.parent); m.openZip(panel, e.path) }
         else reveal(e)
