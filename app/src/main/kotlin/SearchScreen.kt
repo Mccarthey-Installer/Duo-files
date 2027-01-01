@@ -31,8 +31,10 @@ import kotlinx.coroutines.withContext
 
 class Results(val folders: List<Entry> = emptyList(), val files: List<Entry> = emptyList())
 
-private enum class ViewMode(val label: String, val icon: Int) {
-    LIST("Lista", R.drawable.ic_view_list), GRID("Cuadrícula", R.drawable.ic_view_grid), DETAIL("Detalles", R.drawable.ic_view_detail)
+private fun iconOf(mode: ViewMode) = when (mode) {
+    ViewMode.LIST -> R.drawable.ic_view_list
+    ViewMode.GRID -> R.drawable.ic_view_grid
+    ViewMode.DETAIL -> R.drawable.ic_view_detail
 }
 
 @Composable
@@ -47,10 +49,19 @@ private fun Choice(selected: Boolean, icon: Int, label: String, iconSize: Int, o
 fun SearchScreen(m: BrowserModel) {
     val panel = m.panels[m.active]
     val context = LocalContext.current
-    // La vista elegida se guarda y vale para todas las categorías.
+    // Cada categoría recuerda su propia vista hasta que se vuelva a cambiar.
     val prefs = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
-    var mode by remember { mutableStateOf(ViewMode.entries.firstOrNull { it.name == prefs.getString("view", null) } ?: ViewMode.GRID) }
-    var large by remember { mutableStateOf(prefs.getBoolean("viewLarge", true)) }
+    val chosenViews = remember { mutableStateMapOf<String, ViewSetting>() }
+    // Consulta la categoría actual en el momento de usarse.
+    fun view(): ViewSetting {
+        val key = viewKey(m.filter)
+        return chosenViews[key] ?: savedView(key) { prefs.all[it] }
+    }
+    fun setView(next: ViewSetting) {
+        val key = viewKey(m.filter)
+        chosenViews[key] = next
+        prefs.edit().putString("view_$key", next.mode.name).putBoolean("viewLarge_$key", next.large).apply()
+    }
     var choosing by remember { mutableStateOf(false) }
     val results by produceState(m.results, m.query, m.index, m.filter) {
         val query = m.query; val index = m.index; val type = m.filter
@@ -113,6 +124,7 @@ fun SearchScreen(m: BrowserModel) {
         val mark = if (m.picked.isNotEmpty()) key in m.picked else null
         val touch = Modifier.fillMaxWidth().combinedClickable(
             onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() }, onLongClick = { toggle(key) })
+        val (mode, large) = view()
         // Píxeles de la miniatura según el tamaño en pantalla.
         val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
         if (mode == ViewMode.GRID) Column(touch, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -135,7 +147,8 @@ fun SearchScreen(m: BrowserModel) {
     }
     @Composable
     fun result(e: Entry) = cell(e, e.path, e.path.name, { open(e) }, { reveal(e) })
-    val columns = if (mode == ViewMode.GRID) GridCells.Adaptive(if (large) 160.dp else 104.dp) else GridCells.Fixed(1)
+    val current = view()
+    val columns = if (current.mode == ViewMode.GRID) GridCells.Adaptive(if (current.large) 160.dp else 104.dp) else GridCells.Fixed(1)
 
     Column(Modifier.fillMaxSize()) {
         Row {
@@ -202,16 +215,17 @@ fun SearchScreen(m: BrowserModel) {
     Actions(m)
     if (choosing) ModalBottomSheet({ choosing = false }) {
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
-            Text("Ver", color = MaterialTheme.colorScheme.primary)
+            // El título dice a qué categoría se le está cambiando la vista.
+            Text("Ver · ${m.filter?.label ?: "Todo"}", color = MaterialTheme.colorScheme.primary)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 ViewMode.entries.forEach { v ->
-                    Choice(mode == v, v.icon, v.label, 28) { mode = v; prefs.edit().putString("view", v.name).apply() }
+                    Choice(view().mode == v, iconOf(v), v.label, 28) { setView(view().copy(mode = v)) }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(48.dp)) {
                 listOf(false, true).forEach { big ->
-                    Choice(large == big, R.drawable.ic_view_image, if (big) "Grandes" else "Pequeñas", if (big) 36 else 24) {
-                        large = big; prefs.edit().putBoolean("viewLarge", big).apply()
+                    Choice(view().large == big, R.drawable.ic_view_image, if (big) "Grandes" else "Pequeñas", if (big) 36 else 24) {
+                        setView(view().copy(large = big))
                     }
                 }
             }
