@@ -55,12 +55,15 @@ fun SearchScreen(m: BrowserModel) {
     val prefs = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
     val chosenViews = remember { mutableStateMapOf<String, ViewSetting>() }
     // Consulta la categoría actual en el momento de usarse.
+    fun keyNow() = if (m.recents) "RECENT" else viewKey(activeFilter(m.query, m.filter))
     fun view(): ViewSetting {
-        val key = viewKey(activeFilter(m.query, m.filter))
-        return chosenViews[key] ?: savedView(key) { prefs.all[it] }
+        val key = keyNow()
+        // «Reciente» empieza en detalles para que se vea la ubicación.
+        return chosenViews[key] ?: if (key == "RECENT" && prefs.getString("view_RECENT", null) == null)
+            ViewSetting(ViewMode.DETAIL, false) else savedView(key) { prefs.all[it] }
     }
     fun setView(next: ViewSetting) {
-        val key = viewKey(activeFilter(m.query, m.filter))
+        val key = keyNow()
         chosenViews[key] = next
         prefs.edit().putString("view_$key", next.mode.name).putBoolean("viewLarge_$key", next.large).apply()
     }
@@ -68,7 +71,8 @@ fun SearchScreen(m: BrowserModel) {
     val results by produceState(m.results, m.query, m.index, m.filter) {
         val query = m.query; val index = m.index; val type = activeFilter(query, m.filter)
         value = withContext(Dispatchers.Default) {
-            searchHits(index, query, type).let { Results(it.folders, it.files, groupByFolder(it.files)) }
+            if (m.recents && query.isEmpty() && type == null) Results(files = index.sortedByDescending { it.modified })
+            else searchHits(index, query, type).let { Results(it.folders, it.files, groupByFolder(it.files)) }
         }
         m.results = value
     }
@@ -76,7 +80,7 @@ fun SearchScreen(m: BrowserModel) {
     var more by remember { mutableStateOf(false) }
     // Estas funciones consultan el estado en el momento del toque, nunca una copia anterior.
     // Las categorías de archivos se ven por carpetas; al escribir o en «Carpetas», como lista.
-    fun grouped() = activeFilter(m.query, m.filter).let { it != null && it != SearchFilter.FOLDERS }
+    fun grouped() = !m.recents && activeFilter(m.query, m.filter).let { it != null && it != SearchFilter.FOLDERS }
     fun opened(): FolderGroup? = if (grouped()) m.results.groups.firstOrNull { it.dir == m.group } else null
     // Solo lo que está a la vista: «Todo» no debe marcar archivos de otras carpetas.
     // En la lista de carpetas agrupadas, «Todo» abarca los archivos de todas ellas.
@@ -98,6 +102,10 @@ fun SearchScreen(m: BrowserModel) {
         if (items.isNotEmpty() && !m.busy) m.action = Action(op, items, items.first().parent, m.panels[1 - m.active].dir)
     }
     LaunchedEffect(m.filter, m.query) { m.picked = emptySet() }
+    // El historial se relee mientras está a la vista, para que entren las descargas nuevas.
+    LaunchedEffect(m.recents, m.operations) {
+        while (m.recents) { m.loadRecents(); kotlinx.coroutines.delay(5000) }
+    }
     // Tras borrar o mover se quitan de los resultados los que ya no existen.
     val seen = remember { m.operations }
     LaunchedEffect(m.operations) {
@@ -142,7 +150,12 @@ fun SearchScreen(m: BrowserModel) {
     fun cell(thumb: Entry, key: Path, name: String, click: () -> Unit, go: (() -> Unit)?) {
         val mark = if (m.picked.isNotEmpty()) key in m.picked else null
         val touch = Modifier.fillMaxWidth().combinedClickable(
-            onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() }, onLongClick = { toggle(key) })
+            onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() }, onLongClick = {
+                // En «Reciente», mantener presionado abre además el menú completo.
+                val first = m.recents && m.picked.isEmpty() && !m.busy
+                toggle(key)
+                if (first) menu(thumb)
+            })
         val (mode, large) = view()
         // Píxeles de la miniatura según el tamaño en pantalla.
         val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
@@ -159,6 +172,8 @@ fun SearchScreen(m: BrowserModel) {
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 Text(name)
                 if (go != null) Details(thumb)
+                if (mode == ViewMode.DETAIL && m.recents) Text("Tipo: ${thumb.path.ext.uppercase().ifEmpty { "sin extensión" }}",
+                    style = MaterialTheme.typography.bodySmall)
                 if (mode == ViewMode.DETAIL) Text("${thumb.path.parent}", style = MaterialTheme.typography.bodySmall)
             }
             if (go != null && m.picked.isEmpty()) TextButton(go) { Text("Ir") }
@@ -207,12 +222,17 @@ fun SearchScreen(m: BrowserModel) {
                 trailingIcon = { if (m.query.isNotEmpty()) TextButton({ m.query = ""; m.group = null }) { Text("✕") } })
             IconButton({ choosing = true }) { Icon(painterResource(R.drawable.ic_view_list), "Ver como") }
         }
-        Row {
+        if (m.recents) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Reciente · descargas", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
+            if (m.gone.isNotEmpty()) TextButton({ m.showGone = !m.showGone; m.picked = emptySet() }) {
+                Text(if (m.showGone) "Ver descargas" else "No disponibles (${m.gone.size})")
+            }
+        } else Row {
             TextButton({ m.search(panel.dir) }) { Text("En esta carpeta") }
             TextButton({ m.search(m.root) }) { Text("En todo el almacenamiento") }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
-            SearchFilter.entries.forEach { type ->
+            SearchFilter.entries.filter { !m.recents || it != SearchFilter.FOLDERS }.forEach { type ->
                 // Con texto escrito ninguna queda marcada; tocar una borra el texto y la muestra.
                 FilterChip(activeFilter(m.query, m.filter) == type, {
                     m.group = null; m.albumsState = LazyGridState()
@@ -227,7 +247,8 @@ fun SearchScreen(m: BrowserModel) {
                 " · carpetas: ${results.groups.count { g -> g.files.any { it.path in m.picked } }}", Modifier.weight(1f))
             TextButton({ m.picked = emptySet() }) { Text("Cancelar") }
         } else
-        Text((if (m.indexing) "Buscando… " else "") + if (m.query.isEmpty() && m.filter == null) "${m.index.size} elementos"
+        Text((if (m.indexing) "Buscando… " else "") + if (m.recents && m.index.isEmpty() && !m.indexing) "Todavía no se detectaron descargas"
+            else if (m.query.isEmpty() && m.filter == null) "${m.index.size} elementos"
             else if (folder != null) "${folderName(folder.dir)} (${folder.files.size})"
             else if (albums) "${results.files.size} archivos · ${results.groups.size} carpetas"
             else "${results.folders.size + results.files.size} resultados",
@@ -237,7 +258,8 @@ fun SearchScreen(m: BrowserModel) {
             TextButton({ m.cancel() }) { Text("Cancelar") }
         }
         // Cada lista conserva su posición: al volver de una carpeta o del visor queda donde estaba.
-        key(scroll) {
+        if (m.recents && m.showGone) GoneList(m.gone, Modifier.weight(1f)) { m.forgetGone() }
+        else key(scroll) {
             LazyVerticalGrid(columns, modifier = Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (albums) items(results.groups, key = { "g" + it.dir }) { album(it) }
@@ -265,6 +287,8 @@ fun SearchScreen(m: BrowserModel) {
                         @Composable
                         fun option(label: String, run: () -> Unit) =
                             DropdownMenuItem(text = { Text(label) }, onClick = { more = false; run() })
+                        // El menú completo del explorador: abrir, duplicar, editar…
+                        option("Todas las acciones") { act(Op.MENU) }
                         option("Copiar al portapapeles") { copyToClipboard(context, chosen()) }
                         option("Detalles") { act(Op.INFO) }
                         if (one != null) option("Renombrar") { act(Op.RENAME) }
@@ -279,7 +303,7 @@ fun SearchScreen(m: BrowserModel) {
     if (choosing) ModalBottomSheet({ choosing = false }) {
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             // El título dice a qué categoría se le está cambiando la vista.
-            Text("Ver · ${activeFilter(m.query, m.filter)?.label ?: "Todo"}", color = MaterialTheme.colorScheme.primary)
+            Text("Ver · ${if (m.recents) "Reciente" else activeFilter(m.query, m.filter)?.label ?: "Todo"}", color = MaterialTheme.colorScheme.primary)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 ViewMode.entries.forEach { v ->
                     Choice(view().mode == v, iconOf(v), v.label, 28) { setView(view().copy(mode = v)) }

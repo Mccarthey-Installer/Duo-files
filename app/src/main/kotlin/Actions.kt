@@ -133,7 +133,13 @@ fun Actions(m: BrowserModel) {
                 val receiver = m.panels[1 - m.active]
                 val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
                 m.run(after = { m.markArrived(receiver, a.other, arrived) }) {
-                    m.ops.transfer(a.items, a.other, a.op == Op.MOVE, c) { arrived.add(it) }
+                    try { m.ops.transfer(a.items, a.other, a.op == Op.MOVE, c) { arrived.add(it) } }
+                    finally {
+                        if (a.op == Op.MOVE) a.items.forEach { from ->
+                            val name = if (from.name in arrived) from.name else arrived.singleOrNull().takeIf { a.items.size == 1 }
+                            if (name != null) m.followDownload(from, a.other.resolve(name))
+                        }
+                    }
                 }
             }
             AlertDialog(onDismissRequest = close,
@@ -151,7 +157,9 @@ fun Actions(m: BrowserModel) {
         }
         Op.RENAME -> {
             var name by remember { mutableStateOf(a.items[0].name) }
-            dialog("Renombrar", "Aceptar", true, onOk = { done(); m.run { m.ops.rename(a.items[0], name) } }) {
+            dialog("Renombrar", "Aceptar", true, onOk = {
+                done(); m.run { m.ops.rename(a.items[0], name); m.followDownload(a.items[0], a.items[0].resolveSibling(name)) }
+            }) {
                 OutlinedTextField(name, { name = it }, singleLine = true)
             }
         }

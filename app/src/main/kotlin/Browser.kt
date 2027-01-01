@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -62,6 +63,12 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var action by mutableStateOf<Action?>(null)
     var sharing by mutableStateOf<List<Path>?>(null)
     var searching by mutableStateOf(false)
+    /** «Reciente»: el buscador mostrando el historial de descargas. */
+    var recents by mutableStateOf(false)
+    var showGone by mutableStateOf(false)
+    var gone by mutableStateOf(listOf<Download>())
+    private val downloads by lazy { downloadLog(getApplication<Application>(), root) }
+    private val dates get() = mediaDates(getApplication<Application>())
     /** Solo al entrar con «Buscar»: abre el teclado una vez. */
     var focusSearch = false
     var query by mutableStateOf("")
@@ -110,7 +117,33 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun openRecents() {
+        indexJob?.cancel(); index = emptyList(); results = Results(); group = null; filter = null; query = ""
+        showGone = false; focusSearch = false; indexing = true; recents = true; searching = true
+        viewModelScope.launch { gridState.scrollToItem(0) }
+    }
+    suspend fun loadRecents() {
+        val (present, missing) = withContext(Dispatchers.IO) {
+            runCatching {
+                if (!busy) downloads.scan(dates)
+                downloads.downloads().map { Entry(it.path, false, it.size, it.added) } to downloads.gone()
+            }.getOrNull()
+        } ?: return run { indexing = false }
+        if (!recents) return
+        index = present; gone = missing; indexing = false
+    }
+    /** Anota descargas aunque no se entre en «Reciente». */
+    fun recordDownloads() {
+        if (!busy) viewModelScope.launch(Dispatchers.IO) { runCatching { downloads.scan(dates) } }
+    }
+    fun forgetGone() {
+        viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { downloads.forgetGone() } }; gone = emptyList(); showGone = false }
+    }
+    /** Después de mover o renombrar, el historial apunta al sitio nuevo. */
+    fun followDownload(from: Path, to: Path) { runCatching { downloads.relocate(from, to) } }
+
     fun search(from: Path) {
+        recents = false
         indexJob?.cancel(); index = emptyList(); results = Results(); indexing = true; searching = true
         group = null; albumsState = LazyGridState()
         indexJob = viewModelScope.launch {
@@ -123,7 +156,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             indexing = false
         }
     }
-    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; picked = emptySet(); index = emptyList(); results = Results(); group = null }
+    fun closeSearch() { indexJob?.cancel(); searching = false; recents = false; query = ""; filter = null; picked = emptySet(); index = emptyList(); results = Results(); group = null }
 
     fun markArrived(p: Panel, dir: Path, names: Collection<String>) {
         if (p.dir == dir) p.arrived = p.arrived.union(names)
@@ -145,7 +178,10 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         if (busy) return
         busy = true; cancel.set(false)
         viewModelScope.launch {
+            // Lo que exista antes puede ser descarga; lo que cree la operación, no.
+            val before = withContext(Dispatchers.IO) { runCatching { downloads.scan(dates) }.getOrNull() }
             withContext(Dispatchers.IO) { runCatching(block) }.onFailure { message = it.message ?: it.toString() }
+            if (before != null) withContext(Dispatchers.IO) { runCatching { downloads.internal(before) } }
             after()
             busy = false; operations++; FolderSizes.invalidate(); refresh()
         }
@@ -158,6 +194,9 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     val m: BrowserModel = viewModel()
     var single by remember { mutableStateOf(false) }
     val viewing = m.viewing
+    // Al volver a la app se releen las carpetas (ya no hay botón de actualizar).
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { if (focused) { FolderSizes.invalidate(); m.refresh(); m.recordDownloads() } }
     if (viewing != null) { val temporary = viewing.startsWith(m.zipCache.toPath())
         Viewer(viewing, dark, order = m.viewingOrder, exportTo = if (temporary) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath() else null,
             deleted = { gone -> m.index = m.index.filterNot { it.path == gone } }) { m.viewing = null; m.viewingOrder = null; FolderSizes.invalidate(); m.refresh() }; return }
@@ -199,8 +238,8 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                 TextButton({ m.focusSearch = true; m.search(m.root) }) { Text("🔍 Buscar") }
                 ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }
                 TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
-                ToolbarIcon(R.drawable.ic_refresh, "Actualizar") { FolderSizes.invalidate(); m.refresh() }
                 TextButton(toggleTheme) { Text("Tema") }
+                TextButton({ m.openRecents() }) { Text("Reciente") }
             } else {
                 TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
                 TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
