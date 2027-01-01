@@ -101,6 +101,10 @@ class DuoEditor(context: Context) : CodeEditor(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!swatches || searcher.hasQuery()) return
+        runCatching { drawSwatches(canvas) }.onFailure { swatches = false }
+    }
+
+    private fun drawSwatches(canvas: Canvas) {
         val paint = textPaint
         val originalColor = paint.color
         val height = rowHeight.toFloat()
@@ -230,18 +234,24 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEdit
             ensureTextMate(context)
             val scope = scopeFor(path.fileName.toString())
             if (scope != null && textMateReady) {
-                ThemeRegistry.getInstance().setTheme(if (dark) "darcula" else "mtlight")
-                colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
-                setEditorLanguage(TextMateLanguage.create(scope, true))
-                swatches = scope != "source.shell" && scope != "text.html.markdown"
-                if (!dark) {
-                    colorScheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, 0xFFFFFFFF.toInt())
-                    colorScheme.setColor(EditorColorScheme.LINE_NUMBER, 0xFF999999.toInt())
-                    colorScheme.setColor(EditorColorScheme.LINE_DIVIDER, 0xFFDDDDDD.toInt())
-                    colorScheme.setColor(EditorColorScheme.CURRENT_LINE, 0xFFFFFAE3.toInt())
+                runCatching {
+                    ThemeRegistry.getInstance().setTheme(if (dark) "darcula" else "mtlight")
+                    colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
+                    setEditorLanguage(TextMateLanguage.create(scope, true))
+                    swatches = scope != "source.shell" && scope != "text.html.markdown"
+                    if (!dark) {
+                        colorScheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, 0xFFFFFFFF.toInt())
+                        colorScheme.setColor(EditorColorScheme.LINE_NUMBER, 0xFF999999.toInt())
+                        colorScheme.setColor(EditorColorScheme.LINE_DIVIDER, 0xFFDDDDDD.toInt())
+                        colorScheme.setColor(EditorColorScheme.CURRENT_LINE, 0xFFFFFAE3.toInt())
+                    }
+                }.onFailure {
+                    // Un fallo de los colores no debe impedir abrir el archivo.
+                    textMateError = it.message ?: it.toString()
+                    swatches = false
+                    colorScheme = if (dark) SchemeDarcula() else EditorColorScheme()
+                    setEditorLanguage(null)
                 }
-            } else if (scope != null && textMateError != null) {
-                // Se verá en el toast al abrir; no bloquea el editor.
             }
         }
     }
@@ -351,9 +361,11 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEdit
                 val scope = scopeFor(path.fileName.toString())
                 if (scope != null && textMateReady) {
                     val wanted = if (dark) "darcula" else "mtlight"
-                    ThemeRegistry.getInstance().setTheme(wanted)
-                    if (ed.colorScheme !is TextMateColorScheme) {
-                        ed.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
+                    runCatching {
+                        ThemeRegistry.getInstance().setTheme(wanted)
+                        if (textMateError == null && ed.colorScheme !is TextMateColorScheme) {
+                            ed.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
+                        }
                     }
                     ed.invalidate()
                 } else if (scope == null) {

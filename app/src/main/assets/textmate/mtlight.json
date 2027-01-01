@@ -1,6 +1,6 @@
 {
  "name": "MT claro",
- "tokenColors": [
+ "settings": [
   {
    "settings": {
     "foreground": "#1A1A1A",
