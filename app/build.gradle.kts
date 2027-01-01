@@ -15,7 +15,11 @@ android {
     }
     buildTypes { release { signingConfig = signingConfigs.findByName("duo") } }
     buildFeatures { compose = true }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
+    }
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
@@ -27,4 +31,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("io.github.Rosemoe.sora-editor:editor:0.23.5")
+    implementation("io.github.Rosemoe.sora-editor:language-textmate:0.23.5")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

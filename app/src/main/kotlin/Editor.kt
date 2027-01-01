@@ -27,13 +27,67 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.duofiles.core.files.*
 import io.github.rosemoe.sora.event.LongPressEvent
 import io.github.rosemoe.sora.event.PublishSearchResultEvent
+import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
+import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
+import io.github.rosemoe.sora.langs.textmate.registry.FileProviderRegistry
+import io.github.rosemoe.sora.langs.textmate.registry.GrammarRegistry
+import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
+import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
+import io.github.rosemoe.sora.langs.textmate.registry.provider.AssetsFileResolver
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
 import io.github.rosemoe.sora.widget.component.EditorTextActionWindow
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
+import org.eclipse.tm4e.core.registry.IThemeSource
 import java.nio.ByteBuffer
 import java.nio.file.*
+
+/** Extensión → scope TextMate. */
+private fun scopeFor(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
+    "html", "htm", "xhtml" -> "text.html.basic"
+    "css" -> "source.css"
+    "js", "mjs", "cjs" -> "source.js"
+    "json", "jsonc" -> "source.json"
+    "xml", "xsl", "svg" -> "text.xml"
+    "kt", "kts" -> "source.kotlin"
+    "java" -> "source.java"
+    "py" -> "source.python"
+    "md", "markdown" -> "text.html.markdown"
+    else -> null
+}
+
+@Volatile private var textMateReady = false
+@Volatile private var textMateError: String? = null
+
+/** Carga gramáticas y temas una sola vez (como en el demo de Sora). */
+private fun ensureTextMate(context: Context) {
+    if (textMateReady) return
+    synchronized(GrammarRegistry.getInstance()) {
+        if (textMateReady) return
+        try {
+            FileProviderRegistry.getInstance().addFileProvider(
+                AssetsFileResolver(context.applicationContext.assets)
+            )
+            val themeRegistry = ThemeRegistry.getInstance()
+            for (name in arrayOf("darcula", "quietlight", "ayu-dark", "solarized_dark")) {
+                val path = "textmate/$name.json"
+                val stream = FileProviderRegistry.getInstance().tryGetInputStream(path)
+                    ?: throw IllegalStateException("No se encontró el tema $path")
+                val model = ThemeModel(IThemeSource.fromInputStream(stream, path, null), name)
+                if (name != "quietlight") model.isDark = true
+                themeRegistry.loadTheme(model)
+            }
+            themeRegistry.setTheme("quietlight")
+            GrammarRegistry.getInstance().loadGrammars("textmate/languages.json")
+            textMateReady = true
+            textMateError = null
+        } catch (e: Throwable) {
+            textMateError = e.message ?: e.toString()
+            textMateReady = false
+        }
+    }
+}
 
 /** Enter (físico o en pantalla) vacía el documento si está todo seleccionado. */
 class DuoEditor(context: Context) : CodeEditor(context) {
@@ -124,8 +178,29 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEdit
     var saved by remember(path) { mutableStateOf(loaded.getOrDefault("")) }
     var leaving by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("editor", Context.MODE_PRIVATE) }
-    val editor = remember(path) { DuoEditor(context).apply { setText(saved); isLineNumberEnabled = true; isWordwrap = true
-        setTextSizePx(prefs.getFloat("textPx", 21f * context.resources.displayMetrics.scaledDensity)) } }
+    val editor = remember(path) {
+        DuoEditor(context).apply {
+            setText(saved)
+            isLineNumberEnabled = true
+            isWordwrap = true
+            setTextSizePx(prefs.getFloat("textPx", 21f * context.resources.displayMetrics.scaledDensity))
+            // Resaltado de sintaxis según la extensión (HTML, CSS, JS, JSON, XML, Kotlin…).
+            ensureTextMate(context)
+            val scope = scopeFor(path.fileName.toString())
+            if (scope != null && textMateReady) {
+                ThemeRegistry.getInstance().setTheme(if (dark) "darcula" else "quietlight")
+                colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
+                setEditorLanguage(TextMateLanguage.create(scope, true))
+            } else if (scope != null && textMateError != null) {
+                // Se verá en el toast al abrir; no bloquea el editor.
+            }
+        }
+    }
+    LaunchedEffect(path) {
+        if (scopeFor(path.fileName.toString()) != null && textMateError != null) {
+            Toast.makeText(context, "Resaltado no disponible: $textMateError", Toast.LENGTH_LONG).show()
+        }
+    }
     DisposableEffect(editor) { onDispose { prefs.edit().putFloat("textPx", editor.textSizePx).apply(); editor.release() } }
     fun exit() { if (loaded.isSuccess && editor.text.toString() != saved) leaving = true else close() }
 
@@ -223,7 +298,19 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEdit
             TextButton({ searchMode(false) }, Modifier.width(44.dp), contentPadding = PaddingValues(0.dp)) { Text("✕") }
         }
         if (loaded.isSuccess) AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth(),
-            update = { it.colorScheme = if (dark) SchemeDarcula() else EditorColorScheme() })
+            update = { ed ->
+                val scope = scopeFor(path.fileName.toString())
+                if (scope != null && textMateReady) {
+                    val wanted = if (dark) "darcula" else "quietlight"
+                    ThemeRegistry.getInstance().setTheme(wanted)
+                    if (ed.colorScheme !is TextMateColorScheme) {
+                        ed.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
+                    }
+                    ed.invalidate()
+                } else if (scope == null) {
+                    ed.colorScheme = if (dark) SchemeDarcula() else EditorColorScheme()
+                }
+            })
         else Text("No se pudo abrir: ${loaded.exceptionOrNull()?.message ?: "codificación no compatible"}")
     }
     if (leaving) Confirm("¿Salir sin guardar los cambios?", { leaving = false }, close)
