@@ -3,6 +3,7 @@ package app.duofiles.manager
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -29,7 +30,9 @@ import app.duofiles.core.files.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class Results(val folders: List<Entry> = emptyList(), val files: List<Entry> = emptyList())
+class Results(val folders: List<Entry> = emptyList(), val files: List<Entry> = emptyList(),
+    /** Los mismos archivos agrupados por carpeta. */
+    val groups: List<FolderGroup> = emptyList())
 
 private fun iconOf(mode: ViewMode) = when (mode) {
     ViewMode.LIST -> R.drawable.ic_view_list
@@ -66,14 +69,22 @@ fun SearchScreen(m: BrowserModel) {
     val results by produceState(m.results, m.query, m.index, m.filter) {
         val query = m.query; val index = m.index; val type = activeFilter(query, m.filter)
         value = withContext(Dispatchers.Default) {
-            searchHits(index, query, type).let { Results(it.folders, it.files) }
+            searchHits(index, query, type).let { Results(it.folders, it.files, groupByFolder(it.files)) }
         }
         m.results = value
     }
     val selecting = m.picked.isNotEmpty()
     var more by remember { mutableStateOf(false) }
     // Estas funciones consultan el estado en el momento del toque, nunca una copia anterior.
-    fun all(): List<Path> = (m.results.folders + m.results.files).map { it.path }
+    // Las categorías de archivos se ven por carpetas; al escribir o en «Carpetas», como lista.
+    fun grouped() = activeFilter(m.query, m.filter).let { it != null && it != SearchFilter.FOLDERS }
+    fun opened(): FolderGroup? = if (grouped()) m.results.groups.firstOrNull { it.dir == m.group } else null
+    // Solo lo que está a la vista: «Todo» no debe marcar archivos de otras carpetas.
+    fun all(): List<Path> = (if (grouped()) opened()?.files.orEmpty() else m.results.folders + m.results.files).map { it.path }
+    fun folderName(dir: Path) = if (dir == m.root) "Almacenamiento interno" else dir.name
+    fun back() {
+        if (opened() != null) { m.group = null; m.picked = emptySet() } else m.closeSearch()
+    }
     fun chosen(): List<Path> = m.picked.let { marked -> all().filter { it in marked } }
     fun toggle(path: Path) { m.picked = m.picked.toggle(path) }
     fun act(op: Op) {
@@ -98,7 +109,7 @@ fun SearchScreen(m: BrowserModel) {
     LaunchedEffect(panel.dir, panel.zip, m.sharing) {
         if (panel.dir != startDir || panel.zip !== startZip || m.sharing != null) m.closeSearch()
     }
-    BackHandler { if (m.picked.isNotEmpty()) m.picked = emptySet() else m.closeSearch() }
+    BackHandler { if (m.picked.isNotEmpty()) m.picked = emptySet() else back() }
 
     fun reveal(e: Entry) {
         m.closeSearch(); m.open(panel, e.path.parent); panel.selected = setOf(e.path); m.action = null
@@ -111,7 +122,7 @@ fun SearchScreen(m: BrowserModel) {
         else if (isBackupName(e.path.name)) menu(e)
         else if (kindOf(e.path) != null) {
             // Al deslizar se sigue el mismo orden de la cuadrícula (más recientes primero).
-            m.viewingOrder = m.results.files.map { it.path }
+            m.viewingOrder = (opened()?.files ?: m.results.files).map { it.path }
             m.viewing = e.path
         }
         else if (e.path.ext == "apk") openWith(context, e.path)
@@ -149,15 +160,38 @@ fun SearchScreen(m: BrowserModel) {
     }
     @Composable
     fun result(e: Entry) = cell(e, e.path, e.path.name, { open(e) }, { reveal(e) })
+    /** Una carpeta de la categoría: portada con su archivo más reciente, nombre y cantidad. */
+    @Composable
+    fun album(g: FolderGroup) {
+        val touch = Modifier.fillMaxWidth().clickable { m.groupState = LazyGridState(); m.group = g.dir }
+        val (mode, large) = view()
+        val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
+        val title = "${folderName(g.dir)} (${g.files.size})"
+        if (mode == ViewMode.GRID) Column(touch, horizontalAlignment = Alignment.CenterHorizontally) {
+            Thumbnail(g.files.first(), Modifier.fillMaxWidth().aspectRatio(1f), side)
+            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall)
+        } else Row(touch.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Thumbnail(g.files.first(), Modifier.size(if (large) 80.dp else 44.dp), side)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text(title)
+                if (mode == ViewMode.DETAIL) Text("${g.dir}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    val byFolder = grouped()
+    val folder = if (byFolder) results.groups.firstOrNull { it.dir == m.group } else null
+    val albums = byFolder && folder == null
+    val scroll = if (folder != null) m.groupState else if (albums) m.albumsState else m.gridState
     val current = view()
     val columns = if (current.mode == ViewMode.GRID) GridCells.Adaptive(if (current.large) 160.dp else 104.dp) else GridCells.Fixed(1)
 
     Column(Modifier.fillMaxSize()) {
         Row {
-            TextButton({ m.closeSearch() }) { Text("←") }
-            OutlinedTextField(m.query, { m.query = it }, Modifier.weight(1f).then(autoKeyboard(m.focusSearch) { m.focusSearch = false }), singleLine = true,
+            TextButton({ back() }) { Text("←") }
+            OutlinedTextField(m.query, { m.query = it; m.group = null }, Modifier.weight(1f).then(autoKeyboard(m.focusSearch) { m.focusSearch = false }), singleLine = true,
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), "Buscar") },
-                trailingIcon = { if (m.query.isNotEmpty()) TextButton({ m.query = "" }) { Text("✕") } })
+                trailingIcon = { if (m.query.isNotEmpty()) TextButton({ m.query = ""; m.group = null }) { Text("✕") } })
             IconButton({ choosing = true }) { Icon(painterResource(R.drawable.ic_view_list), "Ver como") }
         }
         Row {
@@ -168,6 +202,7 @@ fun SearchScreen(m: BrowserModel) {
             SearchFilter.entries.forEach { type ->
                 // Con texto escrito ninguna queda marcada; tocar una borra el texto y la muestra.
                 FilterChip(activeFilter(m.query, m.filter) == type, {
+                    m.group = null; m.albumsState = LazyGridState()
                     if (m.query.isNotEmpty()) { m.query = ""; m.filter = type }
                     else m.filter = if (m.filter == type) null else type
                 }, { Text(type.label) })
@@ -178,16 +213,25 @@ fun SearchScreen(m: BrowserModel) {
             Text("Se seleccionó ${m.picked.size}", Modifier.weight(1f))
             TextButton({ m.picked = emptySet() }) { Text("Cancelar") }
         } else
-        Text((if (m.indexing) "Buscando… " else "") + if (m.query.isEmpty() && m.filter == null) "${m.index.size} elementos" else "${results.folders.size + results.files.size} resultados",
+        Text((if (m.indexing) "Buscando… " else "") + if (m.query.isEmpty() && m.filter == null) "${m.index.size} elementos"
+            else if (folder != null) "${folderName(folder.dir)} (${folder.files.size})"
+            else if (albums) "${results.files.size} archivos · ${results.groups.size} carpetas"
+            else "${results.folders.size + results.files.size} resultados",
             Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelMedium)
         if (m.busy) Row(verticalAlignment = Alignment.CenterVertically) {
             LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
             TextButton({ m.cancel() }) { Text("Cancelar") }
         }
-        LazyVerticalGrid(columns, modifier = Modifier.weight(1f), state = m.gridState, contentPadding = PaddingValues(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(results.folders, key = { "d" + it.path }) { result(it) }
-            items(results.files, key = { "f" + it.path }) { result(it) }
+        // Cada lista conserva su posición: al volver de una carpeta o del visor queda donde estaba.
+        key(scroll) {
+            LazyVerticalGrid(columns, modifier = Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (albums) items(results.groups, key = { "g" + it.dir }) { album(it) }
+                else {
+                    items(results.folders, key = { "d" + it.path }) { result(it) }
+                    items(folder?.files ?: results.files, key = { "f" + it.path }) { result(it) }
+                }
+            }
         }
         if (selecting) Surface(Modifier.fillMaxWidth().padding(8.dp), RoundedCornerShape(32.dp),
             color = MaterialTheme.colorScheme.surfaceVariant) {

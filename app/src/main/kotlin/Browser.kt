@@ -68,6 +68,10 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var filter by mutableStateOf<SearchFilter?>(null)
     var index by mutableStateOf(listOf<Entry>())
     val gridState = LazyGridState()
+    /** Categoría agrupada: carpeta abierta (null = lista de carpetas) y la posición de cada lista. */
+    var group by mutableStateOf<Path?>(null)
+    var albumsState = LazyGridState()
+    var groupState = LazyGridState()
     /** Se conservan mientras dura la búsqueda para volver al mismo sitio tras cerrar el visor. */
     var results = Results()
     var zipPrompt by mutableStateOf<ZipPrompt?>(null)
@@ -108,6 +112,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
 
     fun search(from: Path) {
         indexJob?.cancel(); index = emptyList(); results = Results(); indexing = true; searching = true
+        group = null; albumsState = LazyGridState()
         indexJob = viewModelScope.launch {
             val job = coroutineContext[Job]!!
             withContext(Dispatchers.IO) {
@@ -118,7 +123,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             indexing = false
         }
     }
-    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; picked = emptySet(); index = emptyList(); results = Results() }
+    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; picked = emptySet(); index = emptyList(); results = Results(); group = null }
 
     fun markArrived(p: Panel, dir: Path, names: Collection<String>) {
         if (p.dir == dir) p.arrived = p.arrived.union(names)
