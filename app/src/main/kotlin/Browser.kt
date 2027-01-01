@@ -11,6 +11,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -30,6 +32,8 @@ class Panel(start: Path) {
     var loaded by mutableStateOf<Path?>(null)
     var entries by mutableStateOf(listOf<Entry>())
     var selected by mutableStateOf(setOf<Path>())
+    /** No null mientras se navega dentro de un ZIP. */
+    var zip by mutableStateOf<ZipView?>(null)
     val history = ArrayList<Path>()
     private val positions = HashMap<Path, LazyListState>()
     fun scroll(path: Path) = positions.getOrPut(path) { LazyListState() }
@@ -48,20 +52,25 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var query by mutableStateOf("")
     var filter by mutableStateOf<SearchFilter?>(null)
     var index by mutableStateOf(listOf<Entry>())
+    var openGroup by mutableStateOf<Path?>(null)
+    val gridState = LazyGridState()
+    var zipPrompt by mutableStateOf<ZipPrompt?>(null)
+    val zipCache: java.io.File = java.io.File(app.cacheDir, "incoming/zip")
     var indexing by mutableStateOf(false)
     private var indexJob: Job? = null
     private val cancel = AtomicBoolean()
     val ops = FileOps(cancelled = { cancel.get() })
     fun cancelled() = cancel.get()
 
-    init { refresh() }
+    init { zipCache.deleteRecursively(); refresh() }
 
     fun open(p: Panel, dir: Path, record: Boolean = true) {
         if (record && dir != p.dir) p.history.add(p.dir)
-        p.dir = dir; p.selected = emptySet(); refresh()
+        p.dir = dir; p.selected = emptySet(); closeZip(p); refresh()
     }
     fun back(p: Panel) {
-        if (p.history.isNotEmpty()) open(p, p.history.removeAt(p.history.lastIndex), false)
+        if (p.zip != null) zipUp(p)
+        else if (p.history.isNotEmpty()) open(p, p.history.removeAt(p.history.lastIndex), false)
         else if (p.dir != root) open(p, p.dir.parent, false)
     }
 
@@ -77,7 +86,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun search(from: Path) {
-        indexJob?.cancel(); index = emptyList(); indexing = true; searching = true
+        indexJob?.cancel(); index = emptyList(); indexing = true; searching = true; openGroup = null
         indexJob = viewModelScope.launch {
             val job = coroutineContext[Job]!!
             withContext(Dispatchers.IO) {
@@ -88,7 +97,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             indexing = false
         }
     }
-    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; index = emptyList() }
+    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; openGroup = null; index = emptyList() }
 
     fun run(block: () -> Unit) {
         if (busy) return
@@ -106,26 +115,28 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     val m: BrowserModel = viewModel()
     var single by remember { mutableStateOf(false) }
     val viewing = m.viewing
-    if (viewing != null) { Viewer(viewing, dark, deleted = { gone -> m.index = m.index.filterNot { it.path == gone } }) { m.viewing = null; FolderSizes.invalidate(); m.refresh() }; return }
+    if (viewing != null) { val temporary = viewing.startsWith(m.zipCache.toPath())
+        Viewer(viewing, dark, exportTo = if (temporary) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath() else null,
+            deleted = { gone -> m.index = m.index.filterNot { it.path == gone } }) { m.viewing = null; FolderSizes.invalidate(); m.refresh() }; return }
     if (m.searching) { SearchScreen(m); return }
     val sharing = m.sharing
     if (sharing != null) { ShareScreen(m, sharing); return }
 
     val p = m.panels[m.active]
-    BackHandler(p.selected.isNotEmpty() || p.history.isNotEmpty() || p.dir != m.root) {
+    BackHandler(p.zip != null || p.selected.isNotEmpty() || p.history.isNotEmpty() || p.dir != m.root) {
         if (p.selected.isNotEmpty()) p.selected = emptySet() else m.back(p)
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             if (p.selected.isEmpty()) {
                 TextButton({ m.search(m.root) }) { Text("🔍 Buscar") }
-                TextButton({ m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }, enabled = !m.busy) { Text("＋ Carpeta") }
-                TextButton({
+                ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }
+                ToolbarIcon(R.drawable.ic_swap, "Intercambiar paneles") {
                     val a = m.panels[0].dir; m.open(m.panels[0], m.panels[1].dir); m.open(m.panels[1], a)
-                }) { Text("⇄") }
+                }
                 TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
                 if (single) TextButton({ m.active = 1 - m.active }) { Text("Panel ${m.active + 1}") }
-                TextButton({ FolderSizes.invalidate(); m.refresh() }) { Text("↻") }
+                ToolbarIcon(R.drawable.ic_refresh, "Actualizar") { FolderSizes.invalidate(); m.refresh() }
                 TextButton(toggleTheme) { Text("Tema") }
             } else {
                 TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
@@ -139,7 +150,9 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         }
         Row(Modifier.weight(1f)) {
             m.panels.forEachIndexed { i, panel ->
-                if (!single || i == m.active) PanelView(panel, i == m.active, Modifier.weight(1f),
+                val zip = panel.zip
+                if (!single || i == m.active) if (zip != null) ZipPanel(m, panel, zip, i == m.active, Modifier.weight(1f)) { m.active = i }
+                else PanelView(panel, i == m.active, Modifier.weight(1f),
                     up = { m.active = i; if (panel.dir != m.root) m.open(panel, panel.dir.parent) },
                     back = { m.active = i; m.back(panel) },
                     tap = { e ->
@@ -147,7 +160,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         if (panel.selected.isNotEmpty()) panel.selected = panel.selected.toggle(e.path)
                         else if (e.isDirectory) m.open(panel, e.path)
                         else if (isBackupName(e.path.name)) m.action = Action(Op.MENU, listOf(e.path), panel.dir, m.panels[1 - i].dir)
-                        else if (e.path.ext == "zip") m.action = Action(Op.EXTRACT, listOf(e.path), panel.dir, m.panels[1 - i].dir)
+                        else if (e.path.ext == "zip") m.openZip(panel, e.path)
                         else if (kindOf(e.path) != null || (e.path.ext != "apk" && looksLikeText(e.path))) m.viewing = e.path
                         else m.action = Action(Op.OPEN_WITH, listOf(e.path), panel.dir, panel.dir)
                     },
@@ -156,7 +169,14 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         }
     }
     Actions(m)
+    ZipPasswordDialog(m)
 }
+
+@Composable
+private fun ToolbarIcon(icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) =
+    IconButton(onClick, Modifier.padding(horizontal = 4.dp).size(52.dp), enabled = enabled) {
+        Icon(painterResource(icon), label, Modifier.size(32.dp))
+    }
 
 
 @Composable
@@ -185,8 +205,8 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
     }
 }
 
-private val audio = setOf("mp3", "wav", "flac", "aac", "m4a", "ogg")
-fun icon(e: Entry) = if (isBackupName(e.path.name)) "🕘" else if (e.isDirectory) "📁" else if (e.path.ext in audio) "🎵" else when (kindOf(e.path)) {
+val audioExtensions = setOf("mp3", "wav", "flac", "aac", "m4a", "ogg")
+fun icon(e: Entry) = if (isBackupName(e.path.name)) "🕘" else if (e.isDirectory) "📁" else if (e.path.ext in audioExtensions) "🎵" else when (kindOf(e.path)) {
     Kind.TEXT -> "📝"; Kind.IMAGE -> "🖼️"; Kind.MEDIA -> "🎬"; Kind.PDF -> "📕"
     null -> if (e.path.ext == "apk") "📦" else "📄"
 }

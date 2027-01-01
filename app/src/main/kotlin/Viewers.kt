@@ -10,6 +10,17 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.widget.ImageView
 import android.widget.VideoView
+import android.app.Activity
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.sp
+import app.duofiles.core.files.fillScale
 import kotlinx.coroutines.launch
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -48,12 +59,12 @@ import kotlinx.coroutines.withContext
 private fun isVisual(p: Path) = kindOf(p) == Kind.IMAGE || p.ext in setOf("mp4", "mkv", "webm", "3gp", "mov")
 
 @Composable
-fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) -> Unit = {}, close: () -> Unit) {
+fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) -> Unit = {}, immersive: Boolean = true, close: () -> Unit) {
     val kind = remember(path) { kindOf(path) ?: if (looksLikeText(path)) Kind.TEXT else null }
     if (kind == Kind.TEXT) { Editor(path, dark, exportTo, close); return }
     BackHandler(onBack = close)
     val canDelete = exportTo == null
-    if (isVisual(path)) { Gallery(path, canDelete, deleted, close); return }
+    if (isVisual(path)) { Gallery(path, canDelete, immersive, deleted, close); return }
     val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     val delete = rememberDelete { deleted(it); close() }
@@ -65,7 +76,7 @@ fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) ->
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (kind) {
                 Kind.PDF -> Pdf(path)
-                Kind.MEDIA -> Video(path, true)
+                Kind.MEDIA -> Video(path, true, cover = true)
                 else -> Text("Es un archivo binario: no se puede mostrar como texto.", Modifier.padding(16.dp))
             }
         }
@@ -107,7 +118,7 @@ private fun rememberDelete(done: (Path) -> Unit): (Path) -> Unit {
 
 /** Desliza entre las imágenes y vídeos de la carpeta, en el mismo orden que el explorador. */
 @Composable
-private fun Gallery(start: Path, canDelete: Boolean, deleted: (Path) -> Unit, close: () -> Unit) {
+private fun Gallery(start: Path, canDelete: Boolean, immersive: Boolean, deleted: (Path) -> Unit, close: () -> Unit) {
     var files by remember(start) { mutableStateOf<List<Path>?>(null) }
     LaunchedEffect(start) {
         files = withContext(Dispatchers.IO) {
@@ -115,6 +126,8 @@ private fun Gallery(start: Path, canDelete: Boolean, deleted: (Path) -> Unit, cl
                 .getOrDefault(listOf(start))
         }
     }
+    var controls by remember { mutableStateOf(true) }
+    if (immersive) Immersive(controls)
     val list = files ?: return
     val pager = rememberPagerState(list.indexOf(start).coerceAtLeast(0)) { files?.size ?: 0 }
     var pending by remember { mutableStateOf<Path?>(null) }
@@ -128,28 +141,68 @@ private fun Gallery(start: Path, canDelete: Boolean, deleted: (Path) -> Unit, cl
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize(), key = { files?.getOrNull(it)?.toString() ?: it }) { page ->
             val file = list.getOrNull(page) ?: return@HorizontalPager
-            if (kindOf(file) == Kind.IMAGE) Zoomable(file)
-            else Video(file, pager.settledPage == page, bottomSpace = 88.dp)
+            if (kindOf(file) == Kind.IMAGE) Zoomable(file) { controls = !controls }
+            else Video(file, pager.settledPage == page, controls = controls, bottomSpace = 88.dp) { controls = !controls }
         }
-        // Fijos sobre el paginador: no se mueven con el zoom ni el deslizamiento. Para salir, "atrás" de Android.
-        if (canDelete) ViewerButton(R.drawable.ic_delete, "Eliminar", Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-            pending = current()
-        }
-        ViewerButton(R.drawable.ic_share, "Compartir", Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-            current()?.let { share(context, listOf(it)) }
+        // Fijos sobre el paginador: no se mueven con el zoom ni el deslizamiento. Un toque los oculta.
+        if (controls) {
+            if (canDelete) ViewerButton(R.drawable.ic_delete, "Eliminar",
+                Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(16.dp)) { pending = current() }
+            ViewerButton(R.drawable.ic_share, "Compartir",
+                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)) {
+                current()?.let { share(context, listOf(it)) }
+            }
         }
     }
     pending?.let { target -> ConfirmDelete(target, { pending = null }) { delete(target) } }
 }
 
-/** Pellizco y doble toque. Solo retiene el deslizamiento cuando hay zoom o dos dedos. */
+/**
+ * Toda la pantalla: sin barra de estado y usando también la zona de la cámara.
+ * La barra de navegación aparece encima (sin quitar espacio) junto con los botones.
+ */
 @Composable
-private fun Zoomable(path: Path) {
+private fun Immersive(showNavigation: Boolean) {
+    val view = LocalView.current
+    val full = LocalFullscreen.current
+    val window = (view.context as? Activity)?.window ?: return
+    val bars = remember(window) { WindowCompat.getInsetsController(window, view) }
+    DisposableEffect(window) {
+        val cutout = if (Build.VERSION.SDK_INT >= 28) window.attributes.layoutInDisplayCutoutMode else 0
+        full.value = true
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.statusBars())
+        onDispose {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+            if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = cutout }
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+            full.value = false
+        }
+    }
+    LaunchedEffect(showNavigation) {
+        if (showNavigation) bars.show(WindowInsetsCompat.Type.navigationBars())
+        else bars.hide(WindowInsetsCompat.Type.navigationBars())
+    }
+}
+
+/** Pellizco y doble toque (llena la pantalla). Solo retiene el deslizamiento con zoom o dos dedos. */
+@Composable
+private fun Zoomable(path: Path, tap: () -> Unit) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var image by remember { mutableStateOf(IntSize.Zero) }
+    val onTap by rememberUpdatedState(tap)
     Box(Modifier.fillMaxSize().clipToBounds()
         .pointerInput(Unit) {
-            detectTapGestures(onDoubleTap = { scale = if (scale > 1f) 1f else 2.5f; offset = Offset.Zero })
+            detectTapGestures(onTap = { onTap() }, onDoubleTap = {
+                val fill = fillScale(image.width, image.height, size.width, size.height).coerceAtMost(8f)
+                scale = if (scale > 1f) 1f else if (fill > 1.05f) fill else 2.5f
+                offset = Offset.Zero
+            })
         }
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -169,12 +222,17 @@ private fun Zoomable(path: Path) {
         }) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
-        }) { Picture(path) }
+        }) { Picture(path) { image = it } }
     }
 }
 
+/**
+ * El VideoView va centrado dentro de un marco del tamaño de la pantalla para que se
+ * amplíe hasta llenarlo sin deformarse. Con cover se muestra la carátula de la música.
+ */
 @Composable
-private fun Video(path: Path, current: Boolean, bottomSpace: Dp = 0.dp) {
+private fun Video(path: Path, current: Boolean, controls: Boolean = true, bottomSpace: Dp = 0.dp,
+                  cover: Boolean = false, tap: (() -> Unit)? = null) {
     if (!current) {
         Box(Modifier.fillMaxSize(), Alignment.Center) { Text("▶", color = Color.Gray) }
         return
@@ -184,6 +242,10 @@ private fun Video(path: Path, current: Boolean, bottomSpace: Dp = 0.dp) {
     var position by remember { mutableStateOf(0) }
     var playing by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
+    val art by produceState<Bitmap?>(null, path, cover) {
+        value = if (cover) withContext(Dispatchers.IO) { albumArt(path.toFile(), 1024) } else null
+    }
+    val onTap by rememberUpdatedState(tap)
     LaunchedEffect(player) {
         while (true) {
             player?.let { position = it.currentPosition; playing = it.isPlaying }
@@ -191,21 +253,26 @@ private fun Video(path: Path, current: Boolean, bottomSpace: Dp = 0.dp) {
         }
     }
     fun toggle() { player?.let { if (it.isPlaying) it.pause() else it.start() } }
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-            AndroidView({ context ->
-                VideoView(context).apply {
-                    setOnPreparedListener { duration = it.duration; start() }
-                    setOnErrorListener { _, _, _ -> failed = true; true }
-                    setVideoPath(path.toString())
-                    player = this
-                }
-            }, onRelease = { it.stopPlayback(); player = null })
-            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { toggle() } })
-            if (failed) Text("Este teléfono no puede reproducir el archivo", color = Color.White)
-        }
-        Row(Modifier.padding(bottom = bottomSpace), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ toggle() }) { Text(if (playing) "⏸" else "▶", color = Color.White) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView({ context ->
+            val video = VideoView(context).apply {
+                setOnPreparedListener { duration = it.duration; start() }
+                setOnErrorListener { _, _, _ -> failed = true; true }
+                setVideoPath(path.toString())
+                player = this
+            }
+            FrameLayout(context).apply {
+                addView(video, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+            }
+        }, Modifier.fillMaxSize(), onRelease = { player?.stopPlayback(); player = null })
+        art?.let { Image(it.asImageBitmap(), "Carátula", Modifier.fillMaxSize().padding(bottom = 64.dp), contentScale = ContentScale.Fit) }
+        // En la galería un toque muestra u oculta los controles; en música pausa.
+        Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { onTap?.invoke() ?: toggle() } })
+        if (failed) Text("Este teléfono no puede reproducir el archivo", Modifier.align(Alignment.Center), color = Color.White)
+        if (controls) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x66000000))
+            .navigationBarsPadding().padding(bottom = bottomSpace), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ toggle() }) { Text(if (playing) "⏸" else "▶", color = Color.White, fontSize = 24.sp) }
             Slider(position.toFloat(), { position = it.toInt(); player?.seekTo(it.toInt()) },
                 Modifier.weight(1f).padding(end = 16.dp), valueRange = 0f..duration.coerceAtLeast(1).toFloat())
         }
@@ -224,11 +291,12 @@ else {
 }
 
 @Composable
-private fun Picture(path: Path) {
+private fun Picture(path: Path, loaded: (IntSize) -> Unit) {
     val result by produceState<Result<Drawable?>?>(null, path) {
         value = withContext(Dispatchers.IO) { runCatching { loadImage(path) } }
     }
     val image = result?.getOrNull()
+    LaunchedEffect(image) { image?.let { loaded(IntSize(it.intrinsicWidth, it.intrinsicHeight)) } }
     if (image != null) AndroidView({ ImageView(it) }, Modifier.fillMaxSize()) {
         it.setImageDrawable(image); (image as? Animatable)?.start()
     } else Text(if (result == null) "Cargando…" else "No se pudo mostrar la imagen")

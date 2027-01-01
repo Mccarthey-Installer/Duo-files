@@ -26,6 +26,8 @@ class FileOps(
     }
 
     fun createDir(parent: Path, name: String): Path = Files.createDirectory(child(parent, name))
+    /** Archivo vacío; falla si el nombre ya existe. */
+    fun createFile(parent: Path, name: String): Path = Files.createFile(child(parent, name))
 
     fun rename(source: Path, name: String): Path {
         val target = child(source.parent, name)

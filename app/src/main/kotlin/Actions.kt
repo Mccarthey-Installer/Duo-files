@@ -70,7 +70,7 @@ fun Actions(m: BrowserModel) {
                         MenuItem.OPEN -> {
                             val it = one!!
                             if (Files.isDirectory(it)) { done(); m.open(m.panels[m.active], it) }
-                            else if (it.ext == "zip") go(Op.EXTRACT)
+                            else if (it.ext == "zip") { done(); m.openZip(m.panels[m.active], it) }
                             else if (kindOf(it) != null || (it.ext != "apk" && looksLikeText(it))) { done(); m.viewing = it }
                             else { openWith(context, it); done() }
                         }
@@ -136,11 +136,30 @@ fun Actions(m: BrowserModel) {
                     TextButton(close) { Text("Cancelar") }
                 } })
         }
-        Op.NEW_FOLDER, Op.RENAME -> {
-            var name by remember { mutableStateOf(a.items.firstOrNull()?.name ?: "") }
-            dialog(if (a.op == Op.RENAME) "Renombrar" else "Nueva carpeta", "Aceptar", true, onOk = {
-                done(); m.run { if (a.op == Op.RENAME) m.ops.rename(a.items[0], name) else m.ops.createDir(a.dir, name) }
-            }) { OutlinedTextField(name, { name = it }, singleLine = true) }
+        Op.RENAME -> {
+            var name by remember { mutableStateOf(a.items[0].name) }
+            dialog("Renombrar", "Aceptar", true, onOk = { done(); m.run { m.ops.rename(a.items[0], name) } }) {
+                OutlinedTextField(name, { name = it }, singleLine = true)
+            }
+        }
+        Op.NEW_FOLDER -> {
+            var name by remember { mutableStateOf("") }
+            val valid = validFileName(name)
+            AlertDialog(onDismissRequest = close, title = { Text("Crear") },
+                text = {
+                    Column {
+                        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
+                            isError = name.isNotEmpty() && !valid)
+                        if (name.isNotEmpty() && !valid) Text("Ese nombre no es válido", color = MaterialTheme.colorScheme.error)
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(close) { Text("CANCELAR") }
+                            Spacer(Modifier.weight(1f))
+                            TextButton({ done(); m.run { m.ops.createFile(a.dir, name) } }, enabled = valid) { Text("ARCHIVO") }
+                            TextButton({ done(); m.run { m.ops.createDir(a.dir, name) } }, enabled = valid) { Text("CARPETA") }
+                        }
+                    }
+                },
+                confirmButton = {})
         }
         Op.DELETE -> dialog("¿Eliminar ${a.items.size} elemento(s)?", "Eliminar", true, onOk = {
             done(); m.run { a.items.forEach { m.ops.delete(it) } }
@@ -202,10 +221,14 @@ fun Actions(m: BrowserModel) {
             var password by remember { mutableStateOf("") }
             var toOther by remember { mutableStateOf(false) }
             val folder = if (toOther) a.other else a.dir
-            dialog("Extraer ZIP", "Extraer", true, onOk = {
+            // null mientras se comprueba; la clave solo se pide si el ZIP la tiene.
+            val locked by produceState<Boolean?>(null, a) {
+                value = withContext(Dispatchers.IO) { a.items.any { runCatching { zipEncrypted(it) }.getOrDefault(false) } }
+            }
+            dialog("Extraer ZIP", "Extraer", locked == false || (locked == true && password.isNotEmpty()), onOk = {
                 done(); m.run { a.items.forEach { extract(it, folder, password) { m.cancelled() } } }
             }) {
-                PasswordField(password, { password = it }, "Contraseña (si tiene)")
+                if (locked == true) PasswordField(password, { password = it }, "Contraseña")
                 TextButton({ toOther = !toOther }) { Text("Extraer en: $folder (cambiar)") }
             }
         }

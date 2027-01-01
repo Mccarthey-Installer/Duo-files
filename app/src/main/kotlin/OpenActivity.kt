@@ -60,7 +60,7 @@ class OpenActivity : ComponentActivity() {
                             Toast.makeText(this@OpenActivity, if (saved.isSuccess) "Copia guardada en Descargas"
                                 else "No se pudo guardar. Abrí Dúo Files y concedé el acceso.", Toast.LENGTH_LONG).show()
                         }) { Text("Guardar copia en Descargas") }
-                        Viewer(path, isSystemInDarkTheme(), downloads) { finish() }
+                        Viewer(path, isSystemInDarkTheme(), downloads, immersive = false) { finish() }
                     }
                 }
             }

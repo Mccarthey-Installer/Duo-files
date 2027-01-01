@@ -1,0 +1,150 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+package app.duofiles.manager
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
+import app.duofiles.core.files.*
+import java.io.File
+import java.nio.file.Path
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Un ZIP abierto en un panel. La clave vive solo aquí y se pierde al salir. */
+class ZipView(val file: Path, val password: String, val items: List<ZipItem>) {
+    var inner by mutableStateOf("")
+}
+
+class ZipPrompt(val panel: Panel, val file: Path)
+
+private fun BrowserModel.enter(p: Panel, file: Path, password: String) {
+    val from = p.dir
+    viewModelScope.launch {
+        withContext(Dispatchers.IO) { runCatching { listZip(file) } }
+            .onSuccess { if (p.dir == from) { p.selected = emptySet(); p.zip = ZipView(file, password, it) } }
+            .onFailure { message = "No se pudo abrir el ZIP: ${it.message}" }
+    }
+}
+
+/** Entra directamente; solo pide clave si el ZIP está cifrado. */
+fun BrowserModel.openZip(p: Panel, file: Path) {
+    viewModelScope.launch {
+        withContext(Dispatchers.IO) { runCatching { zipEncrypted(file) } }
+            .onSuccess { if (it) zipPrompt = ZipPrompt(p, file) else enter(p, file, "") }
+            .onFailure { message = "No se pudo abrir el ZIP: ${it.message}" }
+    }
+}
+
+fun BrowserModel.closeZip(p: Panel) {
+    if (p.zip == null) return
+    p.zip = null
+    // Las copias temporales pueden venir de un ZIP cifrado: no se dejan en el teléfono.
+    if (panels.none { it.zip != null }) zipCache.deleteRecursively()
+}
+
+fun BrowserModel.zipUp(p: Panel) {
+    val zip = p.zip ?: return
+    if (zip.inner.isEmpty()) closeZip(p) else zip.inner = zip.inner.substringBeforeLast('/', "")
+}
+
+@Composable
+fun ZipPasswordDialog(m: BrowserModel) {
+    val prompt = m.zipPrompt ?: return
+    var password by remember(prompt) { mutableStateOf("") }
+    var wrong by remember(prompt) { mutableStateOf(false) }
+    var checking by remember(prompt) { mutableStateOf(false) }
+    val close = { m.zipPrompt = null }
+    AlertDialog(onDismissRequest = close, title = { Text("ZIP con contraseña") },
+        text = {
+            Column {
+                PasswordField(password, { password = it; wrong = false }, "Contraseña", isError = wrong)
+                if (wrong) Text("Contraseña incorrecta", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(close) { Text("Cancelar") } },
+        confirmButton = {
+            TextButton({
+                checking = true
+                val key = password
+                m.viewModelScope.launch {
+                    val ok = withContext(Dispatchers.IO) { runCatching { zipPasswordWorks(prompt.file, key) }.getOrDefault(false) }
+                    checking = false
+                    if (m.zipPrompt !== prompt) return@launch
+                    if (ok) { close(); m.enter(prompt.panel, prompt.file, key) } else wrong = true
+                }
+            }, enabled = password.isNotEmpty() && !checking) { Text("Entrar") }
+        })
+}
+
+/** Contenido del ZIP: tocar abre; mantener presionado extrae ese elemento al otro panel. */
+@Composable
+fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modifier: Modifier, activate: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val children = remember(zip, zip.inner) { zipChildren(zip.items, zip.inner) }
+    var pending by remember(zip) { mutableStateOf<ZipItem?>(null) }
+    val other = m.panels[1 - m.panels.indexOf(panel)].dir
+
+    fun view(item: ZipItem) {
+        val ext = item.name.substringAfterLast('.', "").lowercase()
+        m.run {
+            val folder = File(m.zipCache, UUID.randomUUID().toString()).apply { mkdirs() }
+            val file = extractItem(zip.file, item, folder.toPath(), zip.password) { m.cancelled() }
+            if (kindOf(file) != null || (ext != "apk" && looksLikeText(file))) m.viewing = file
+            else m.message = "Para abrir este archivo, mantenelo presionado y extraelo."
+        }
+    }
+
+    Column(modifier.fillMaxHeight().padding(2.dp).border(1.dp, if (active) colors.primary else colors.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().background(if (active) colors.primaryContainer else colors.surfaceVariant)) {
+            Text("‹", Modifier.clickable { activate(); m.zipUp(panel) }.padding(12.dp), style = MaterialTheme.typography.titleLarge)
+            Text("🗜 ${zip.file.name}/${zip.inner}", Modifier.weight(1f).clickable { activate(); m.zipUp(panel) }.padding(8.dp),
+                style = MaterialTheme.typography.labelMedium)
+        }
+        TextButton({
+            activate()
+            m.run {
+                val out = extract(zip.file, other, zip.password) { m.cancelled() }
+                m.message = "Extraído en $out"
+            }
+        }, enabled = !m.busy) { Text("Extraer todo al otro panel") }
+        LazyColumn {
+            items(children, key = { it.path }) { item ->
+                Row(Modifier.fillMaxWidth().combinedClickable(
+                    onClick = { activate(); if (item.isDirectory) zip.inner = item.path else view(item) },
+                    onLongClick = { activate(); pending = item },
+                ).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Entrada solo para elegir el icono: el archivo no existe en disco.
+                    val symbol = icon(Entry(zip.file.resolve(item.name), item.isDirectory, item.size, item.modified))
+                    Box(Modifier.size(44.dp), Alignment.Center) { Text(symbol, style = MaterialTheme.typography.headlineMedium) }
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(item.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
+                        Text(detailLine(item.modified, item.size), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+    pending?.let { item ->
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text("Extraer") },
+            text = { Text("${item.name}\n\nDestino: $other") },
+            dismissButton = { TextButton({ pending = null }) { Text("Cancelar") } },
+            confirmButton = {
+                TextButton({
+                    pending = null
+                    m.run {
+                        val out = extractItem(zip.file, item, other, zip.password) { m.cancelled() }
+                        m.message = "Extraído en $out"
+                    }
+                }) { Text("Extraer") }
+            })
+    }
+}
