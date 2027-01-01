@@ -3,6 +3,7 @@ package app.duofiles.manager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.inputmethod.*
 import android.widget.Toast
@@ -24,9 +25,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.duofiles.core.files.*
+import io.github.rosemoe.sora.event.LongPressEvent
 import io.github.rosemoe.sora.event.PublishSearchResultEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
+import io.github.rosemoe.sora.widget.component.EditorTextActionWindow
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
 import java.nio.ByteBuffer
@@ -37,7 +40,26 @@ class DuoEditor(context: Context) : CodeEditor(context) {
     init {
         inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // El menú de cortar/copiar solo sale si el editor tiene el foco. Sobre una coincidencia
+        // del buscador la librería no lo pide, así que se pide aquí al mantener presionado.
+        subscribeEvent(LongPressEvent::class.java) { _, _ ->
+            post {
+                requestFocus()
+                if (isTextSelected) getComponent(EditorTextActionWindow::class.java).displayWindow()
+            }
+        }
     }
+
+    private var keepFocus = false
+
+    /** Mueve la selección sin quitarle el foco (ni el teclado) al campo de búsqueda. */
+    fun withoutFocus(block: () -> Unit) {
+        keepFocus = true
+        try { block() } finally { keepFocus = false }
+    }
+
+    override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean =
+        !keepFocus && super.requestFocus(direction, previouslyFocusedRect)
 
     private fun allSelected(): Boolean {
         val last = text.lineCount - 1
@@ -115,22 +137,19 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
     fun updateCount() { count = matchLabel(editor.searcher.currentMatchedPositionIndex, editor.searcher.matchedPositionCount) }
     fun move(forward: Boolean) {
         if (!editor.searcher.hasQuery()) return
-        if (forward) editor.searcher.gotoNext() else editor.searcher.gotoPrevious()
+        editor.withoutFocus { if (forward) editor.searcher.gotoNext() else editor.searcher.gotoPrevious() }
         updateCount()
     }
     fun find(text: String) {
         query = text; count = ""
         if (text.isEmpty()) { editor.searcher.stopSearch(); return }
         // Se parte del inicio de lo marcado para que al seguir escribiendo no salte de coincidencia.
-        editor.setSelection(editor.cursor.leftLine, editor.cursor.leftColumn)
+        editor.withoutFocus { editor.setSelection(editor.cursor.leftLine, editor.cursor.leftColumn) }
         jump[0] = true
         editor.searcher.search(text, EditorSearcher.SearchOptions(true, false))
     }
-    // El editor pide el teclado al marcar texto: mientras se busca no puede, o se escribiría en el archivo.
     fun searchMode(on: Boolean) {
         if (on) editor.clearFocus()
-        editor.isFocusable = !on
-        editor.isFocusableInTouchMode = !on
         if (!on) { editor.searcher.stopSearch(); query = ""; count = "" }
         searching = on
     }
@@ -139,7 +158,7 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
             // Un turno después, cuando el buscador ya da por terminados los resultados.
             editor.post {
                 if (editor.searcher.hasQuery()) {
-                    if (jump[0]) { jump[0] = false; editor.searcher.gotoNext() }
+                    if (jump[0]) { jump[0] = false; editor.withoutFocus { editor.searcher.gotoNext() } }
                     updateCount()
                 }
             }
@@ -155,7 +174,6 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
             Spacer(Modifier.weight(1f))
             if (loaded.isSuccess) {
                 IconButton({ searchMode(!searching) }) { Icon(painterResource(R.drawable.ic_search), "Buscar en el archivo") }
-                TextButton({ editor.selectAll() }) { Text("Todo") }
                 TextButton({ editor.undo() }, Modifier.width(40.dp), contentPadding = PaddingValues(0.dp)) { Text("↶", fontSize = 26.sp) }
                 TextButton({ editor.redo() }, Modifier.width(40.dp), contentPadding = PaddingValues(0.dp)) { Text("↷", fontSize = 26.sp) }
                 TextButton({
