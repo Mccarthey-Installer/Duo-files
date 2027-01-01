@@ -16,6 +16,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -32,6 +34,8 @@ class Panel(start: Path) {
     var loaded by mutableStateOf<Path?>(null)
     var entries by mutableStateOf(listOf<Entry>())
     var selected by mutableStateOf(setOf<Path>())
+    /** Nombres recién copiados o movidos a esta carpeta: en verde hasta salir de ella. */
+    var arrived by mutableStateOf(setOf<String>())
     /** No null mientras se navega dentro de un ZIP. */
     var zip by mutableStateOf<ZipView?>(null)
     val history = ArrayList<Path>()
@@ -76,6 +80,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
 
     fun open(p: Panel, dir: Path, record: Boolean = true) {
         if (record && dir != p.dir) p.history.add(p.dir)
+        if (dir != p.dir) p.arrived = emptySet()
         p.dir = dir; p.selected = emptySet(); closeZip(p); refresh()
     }
     fun back(p: Panel) {
@@ -87,10 +92,14 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     fun refresh() = panels.forEach { p ->
         viewModelScope.launch {
             val dir = p.dir
+            val marked = p.arrived
             val result = withContext(Dispatchers.IO) { runCatching { ops.list(dir) } }
             if (dir != p.dir) return@launch
             p.entries = result.getOrDefault(emptyList()); p.loaded = dir
             p.selected = p.selected.filter { s -> p.entries.any { it.path == s } }.toSet()
+            // Se olvidan las marcas de lo que ya no está (borrado o renombrado).
+            val present = p.entries.map { it.path.name }.toSet()
+            p.arrived = p.arrived - marked.filterNot { it in present }.toSet()
             result.onFailure { message = "No se puede leer la carpeta: ${it.message}" }
         }
     }
@@ -109,11 +118,17 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     }
     fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; openGroup = null; picked = emptySet(); index = emptyList(); results = Results(); groupScroll.clear() }
 
-    fun run(block: () -> Unit) {
+    fun markArrived(p: Panel, dir: Path, names: Collection<String>) {
+        if (p.dir == dir) p.arrived = p.arrived.union(names)
+    }
+
+    /** [after] corre también si la operación falla a medias o se cancela. */
+    fun run(after: () -> Unit = {}, block: () -> Unit) {
         if (busy) return
         busy = true; cancel.set(false)
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching(block) }.onFailure { message = it.message ?: it.toString() }
+            after()
             busy = false; operations++; FolderSizes.invalidate(); refresh()
         }
     }
@@ -188,6 +203,7 @@ private fun ToolbarIcon(icon: Int, label: String, enabled: Boolean = true, onCli
 @Composable
 private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () -> Unit, back: () -> Unit, tap: (Entry) -> Unit, hold: (Entry) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val green = if (colors.surface.luminance() < 0.5f) Color(0xFF6EDC82) else Color(0xFF146C2E)
     Column(modifier.fillMaxHeight().padding(2.dp).border(1.dp, if (active) colors.primary else colors.outlineVariant)) {
         Row(Modifier.fillMaxWidth().background(if (active) colors.primaryContainer else colors.surfaceVariant)) {
             Text("‹", Modifier.clickable(onClick = back).padding(12.dp), style = MaterialTheme.typography.titleLarge)
@@ -202,8 +218,9 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Thumbnail(e)
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                        Text(e.path.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
-                        Details(e)
+                        val tint = if (e.path.name in panel.arrived) green else Color.Unspecified
+                        Text(e.path.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium, color = tint)
+                        Details(e, tint)
                     }
                 }
             }

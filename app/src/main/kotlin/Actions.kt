@@ -124,7 +124,11 @@ fun Actions(m: BrowserModel) {
         Op.COPY, Op.MOVE -> {
             fun transfer(c: Conflict) {
                 done()
-                m.run { a.items.forEach { if (a.op == Op.MOVE) m.ops.move(it, a.other, c) else m.ops.copy(it, a.other, c) } }
+                val receiver = m.panels[1 - m.active]
+                val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
+                m.run(after = { m.markArrived(receiver, a.other, arrived) }) {
+                    m.ops.transfer(a.items, a.other, a.op == Op.MOVE, c) { arrived.add(it) }
+                }
             }
             AlertDialog(onDismissRequest = close,
                 title = { Text(if (a.op == Op.MOVE) "Mover al otro panel" else "Copiar al otro panel") },

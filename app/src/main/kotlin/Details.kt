@@ -3,6 +3,8 @@ package app.duofiles.manager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import app.duofiles.core.files.*
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -37,9 +39,9 @@ object FolderSizes {
 
 /** Fecha, hora y peso debajo del nombre, para archivos y carpetas. */
 @Composable
-fun Details(entry: Entry) {
+fun Details(entry: Entry, tint: Color = Color.Unspecified) {
     val small = MaterialTheme.typography.labelSmall
-    if (isBackupName(entry.path.name)) Text("Copia de seguridad", style = small, color = MaterialTheme.colorScheme.tertiary)
+    if (isBackupName(entry.path.name)) Text("Copia de seguridad", style = small, color = tint.takeOrElse { MaterialTheme.colorScheme.tertiary })
     val size = if (!entry.isDirectory) entry.size else {
         val path = entry.path.toString()
         val generation = FolderSizes.generation
@@ -48,5 +50,5 @@ fun Details(entry: Entry) {
         }
         folder
     }
-    Text(detailLine(entry.modified, size), style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(detailLine(entry.modified, size), style = small, color = tint.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant })
 }

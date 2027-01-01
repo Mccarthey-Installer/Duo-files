@@ -32,7 +32,7 @@ private fun BrowserModel.enter(p: Panel, file: Path, password: String) {
     val from = p.dir
     viewModelScope.launch {
         withContext(Dispatchers.IO) { runCatching { listZip(file) } }
-            .onSuccess { if (p.dir == from) { p.selected = emptySet(); p.zip = ZipView(file, password, it) } }
+            .onSuccess { if (p.dir == from) { p.selected = emptySet(); p.arrived = emptySet(); p.zip = ZipView(file, password, it) } }
             .onFailure { message = "No se pudo abrir el ZIP: ${it.message}" }
     }
 }
