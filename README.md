@@ -1,5 +1,5 @@
 # Dúo Files
-Gestor de archivos para Android con doble panel. Versión 0.3.8 (en desarrollo).
+Gestor de archivos para Android con doble panel. Versión 0.3.9 (en desarrollo).
 
 ## Copias de seguridad (.bak)
 Antes de guardar en el editor o de reemplazar (copiar, mover o comprimir) se conserva lo anterior:
@@ -12,5 +12,5 @@ ni se borran solos. Se recuperan con «Restaurar original». Eliminar no crea re
 Compilación: GitHub Actions (JDK 17, Gradle 8.9): `gradle :core:files:test :app:assembleRelease`.
 Firma: secretos `KEYSTORE_BASE64` y `KEYSTORE_PASSWORD`. Nunca subir claves al repositorio.
 
-Pendiente: favoritos, historial visible, papelera, miniaturas, RAR, resaltado y búsqueda
+Pendiente: favoritos, historial visible, papelera, miniaturas, RAR, resaltado de sintaxis
 en el editor, SD/USB, servicio en primer plano, pruebas instrumentadas, targetSdk 36.

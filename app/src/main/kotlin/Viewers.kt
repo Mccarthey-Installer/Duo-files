@@ -67,10 +67,8 @@ fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) ->
     val delete = rememberDelete { deleted(it); close() }
     var controls by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Row {
-            TextButton(close) { Text("← Volver") }
-            Text(path.name, Modifier.weight(1f).padding(top = 14.dp), maxLines = 1)
-        }
+        FileTitle(path.name)
+        TextButton(close) { Text("← Volver") }
         Box(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures { controls = !controls } }) {
             when (kind) {
                 Kind.PDF -> Pdf(path)

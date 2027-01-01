@@ -79,3 +79,7 @@ fun activeFilter(query: String, filter: SearchFilter?): SearchFilter? = if (quer
 
 /** Archivos que se muestran con el icono azul de documento. */
 fun usesDocIcon(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in setOf("html", "htm", "sh")
+
+/** Contador del buscador dentro de un archivo; [current] es -1 si no hay ninguna marcada. */
+fun matchLabel(current: Int, total: Int): String =
+    if (total == 0) "Sin resultados" else if (current < 0) "$total" else "${current + 1}/$total"

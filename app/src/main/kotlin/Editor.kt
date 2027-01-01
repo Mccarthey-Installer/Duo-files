@@ -1,20 +1,32 @@
 package app.duofiles.manager
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.view.KeyEvent
 import android.view.inputmethod.*
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.duofiles.core.files.*
+import io.github.rosemoe.sora.event.PublishSearchResultEvent
 import io.github.rosemoe.sora.widget.CodeEditor
+import io.github.rosemoe.sora.widget.EditorSearcher
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
 import java.nio.ByteBuffer
@@ -64,6 +76,25 @@ private fun read(path: Path): String {
     return value
 }
 
+/** Nombre completo en una sola línea; al tocarlo se copia. */
+@Composable
+fun FileTitle(name: String) {
+    val context = LocalContext.current
+    // Si no cabe se reduce la letra; con nombres larguísimos, además se desliza.
+    var size by remember(name) { mutableStateOf(16f) }
+    var slide by remember(name) { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    Box(Modifier.fillMaxWidth().clickable {
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            .setPrimaryClip(ClipData.newPlainText("Nombre", name))
+        Toast.makeText(context, "Nombre copiado", Toast.LENGTH_SHORT).show()
+    }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Text(name, if (slide) Modifier.horizontalScroll(scroll) else Modifier, fontSize = size.sp,
+            maxLines = 1, softWrap = false,
+            onTextLayout = { if (it.didOverflowWidth) { if (size > 11f) size -= 1f else slide = true } })
+    }
+}
+
 @Composable
 fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit) {
     val context = LocalContext.current
@@ -75,13 +106,55 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
         setTextSizePx(prefs.getFloat("textPx", 21f * context.resources.displayMetrics.scaledDensity)) } }
     DisposableEffect(editor) { onDispose { prefs.edit().putFloat("textPx", editor.textSizePx).apply(); editor.release() } }
     fun exit() { if (loaded.isSuccess && editor.text.toString() != saved) leaving = true else close() }
-    BackHandler { exit() }
+
+    var searching by remember(path) { mutableStateOf(false) }
+    var query by remember(path) { mutableStateOf("") }
+    var count by remember(path) { mutableStateOf("") }
+    /** Texto nuevo: al llegar los resultados se salta a la primera coincidencia. */
+    val jump = remember(path) { booleanArrayOf(false) }
+    fun updateCount() { count = matchLabel(editor.searcher.currentMatchedPositionIndex, editor.searcher.matchedPositionCount) }
+    fun move(forward: Boolean) {
+        if (!editor.searcher.hasQuery()) return
+        if (forward) editor.searcher.gotoNext() else editor.searcher.gotoPrevious()
+        updateCount()
+    }
+    fun find(text: String) {
+        query = text; count = ""
+        if (text.isEmpty()) { editor.searcher.stopSearch(); return }
+        // Se parte del inicio de lo marcado para que al seguir escribiendo no salte de coincidencia.
+        editor.setSelection(editor.cursor.leftLine, editor.cursor.leftColumn)
+        jump[0] = true
+        editor.searcher.search(text, EditorSearcher.SearchOptions(true, false))
+    }
+    // El editor pide el teclado al marcar texto: mientras se busca no puede, o se escribiría en el archivo.
+    fun searchMode(on: Boolean) {
+        if (on) editor.clearFocus()
+        editor.isFocusable = !on
+        editor.isFocusableInTouchMode = !on
+        if (!on) { editor.searcher.stopSearch(); query = ""; count = "" }
+        searching = on
+    }
+    DisposableEffect(editor) {
+        val receipt = editor.subscribeEvent(PublishSearchResultEvent::class.java) { _, _ ->
+            // Un turno después, cuando el buscador ya da por terminados los resultados.
+            editor.post {
+                if (editor.searcher.hasQuery()) {
+                    if (jump[0]) { jump[0] = false; editor.searcher.gotoNext() }
+                    updateCount()
+                }
+            }
+        }
+        onDispose { receipt.unsubscribe() }
+    }
+    BackHandler { if (searching) searchMode(false) else exit() }
 
     Column(Modifier.fillMaxSize()) {
-        Row {
+        FileTitle(path.fileName.toString())
+        Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton({ exit() }) { Text("← Volver") }
-            Text(path.fileName.toString(), Modifier.weight(1f).padding(top = 14.dp), maxLines = 1)
+            Spacer(Modifier.weight(1f))
             if (loaded.isSuccess) {
+                IconButton({ searchMode(!searching) }) { Icon(painterResource(R.drawable.ic_search), "Buscar en el archivo") }
                 TextButton({ editor.selectAll() }) { Text("Todo") }
                 TextButton({ editor.undo() }, Modifier.width(40.dp), contentPadding = PaddingValues(0.dp)) { Text("↶", fontSize = 26.sp) }
                 TextButton({ editor.redo() }, Modifier.width(40.dp), contentPadding = PaddingValues(0.dp)) { Text("↷", fontSize = 26.sp) }
@@ -99,7 +172,17 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
                 }) { Text("Guardar") }
             }
         }
-        if (loaded.isSuccess) AndroidView({ editor }, Modifier.fillMaxSize(),
+        if (searching) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { find(it) }, Modifier.weight(1f).then(autoKeyboard()), singleLine = true,
+                placeholder = { Text("Buscar en el archivo") },
+                suffix = { Text(count, style = MaterialTheme.typography.labelMedium) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { move(true) }))
+            TextButton({ move(false) }, Modifier.width(44.dp), contentPadding = PaddingValues(0.dp)) { Text("↑", fontSize = 22.sp) }
+            TextButton({ move(true) }, Modifier.width(44.dp), contentPadding = PaddingValues(0.dp)) { Text("↓", fontSize = 22.sp) }
+            TextButton({ searchMode(false) }, Modifier.width(44.dp), contentPadding = PaddingValues(0.dp)) { Text("✕") }
+        }
+        if (loaded.isSuccess) AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth(),
             update = { it.colorScheme = if (dark) SchemeDarcula() else EditorColorScheme() })
         else Text("No se pudo abrir: ${loaded.exceptionOrNull()?.message ?: "codificación no compatible"}")
     }
