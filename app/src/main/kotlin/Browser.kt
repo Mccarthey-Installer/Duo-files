@@ -63,11 +63,9 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var query by mutableStateOf("")
     var filter by mutableStateOf<SearchFilter?>(null)
     var index by mutableStateOf(listOf<Entry>())
-    var openGroup by mutableStateOf<Path?>(null)
     val gridState = LazyGridState()
     /** Se conservan mientras dura la búsqueda para volver al mismo sitio tras cerrar el visor. */
     var results = Results()
-    val groupScroll = HashMap<Path, LazyGridState>()
     var zipPrompt by mutableStateOf<ZipPrompt?>(null)
     val zipCache: java.io.File = java.io.File(app.cacheDir, "incoming/zip")
     var indexing by mutableStateOf(false)
@@ -105,7 +103,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun search(from: Path) {
-        indexJob?.cancel(); index = emptyList(); results = Results(); groupScroll.clear(); indexing = true; searching = true; openGroup = null
+        indexJob?.cancel(); index = emptyList(); results = Results(); indexing = true; searching = true
         indexJob = viewModelScope.launch {
             val job = coroutineContext[Job]!!
             withContext(Dispatchers.IO) {
@@ -116,7 +114,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             indexing = false
         }
     }
-    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; openGroup = null; picked = emptySet(); index = emptyList(); results = Results(); groupScroll.clear() }
+    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; picked = emptySet(); index = emptyList(); results = Results() }
 
     fun markArrived(p: Panel, dir: Path, names: Collection<String>) {
         if (p.dir == dir) p.arrived = p.arrived.union(names)

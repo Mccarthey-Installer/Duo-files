@@ -64,3 +64,12 @@ fun matchesSearch(name: String, isDirectory: Boolean, query: String, filter: Sea
     if (query.isEmpty()) return filter != null
     return matchesQuery(name, query) || (!isDirectory && name.substringAfterLast('.', "").equals(query, ignoreCase = true))
 }
+
+class SearchHits(val folders: List<Entry>, val files: List<Entry>)
+
+/** Archivos sueltos (recientes primero); una carpeta solo sale si ella misma coincide. */
+fun searchHits(index: List<Entry>, query: String, filter: SearchFilter? = null): SearchHits {
+    val (folders, files) = index.filter { matchesSearch(it.path.fileName.toString(), it.isDirectory, query, filter) }
+        .partition { it.isDirectory }
+    return SearchHits(folders.sortedBy { it.path.fileName.toString().lowercase() }, files.sortedByDescending { it.modified })
+}
