@@ -18,6 +18,8 @@ import java.io.File
 import java.nio.file.Path
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -25,6 +27,8 @@ import kotlinx.coroutines.withContext
 class ZipView(val file: Path, val password: String, val items: List<ZipItem>) {
     var inner by mutableStateOf("")
     val scroll = HashMap<String, LazyListState>()
+    /** Archivo que se está abriendo. */
+    var opening: Job? = null
 }
 
 class ZipPrompt(val panel: Panel, val file: Path)
@@ -96,13 +100,26 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
     var pending by remember(zip) { mutableStateOf<ZipItem?>(null) }
     val other = m.panels[1 - m.panels.indexOf(panel)].dir
 
+    // Abrir no es una operación: sin barra de progreso ni escaneo de descargas.
     fun view(item: ZipItem) {
         val ext = item.name.substringAfterLast('.', "").lowercase()
-        m.run {
-            val folder = File(m.zipCache, UUID.randomUUID().toString()).apply { mkdirs() }
-            val file = extractItem(zip.file, item, folder.toPath(), zip.password) { m.cancelled() }
-            if (kindOf(file) != null || (ext != "apk" && looksLikeText(file))) m.viewing = file
-            else m.message = "Para abrir este archivo, mantenelo presionado y extraelo."
+        // Solo se abre lo último que se tocó.
+        zip.opening?.cancel()
+        zip.opening = m.viewModelScope.launch {
+            val job = coroutineContext[Job]!!
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val folder = File(m.zipCache, UUID.randomUUID().toString()).apply { mkdirs() }
+                    val file = extractItem(zip.file, item, folder.toPath(), zip.password) { !job.isActive }
+                    file to (kindOf(file) != null || (ext != "apk" && looksLikeText(file)))
+                }
+            }
+            // Si mientras tanto se salió de esa carpeta o se abrió otra cosa, no se interrumpe.
+            if (panel.zip !== zip || zip.inner != item.parent || m.viewing != null || m.searching) return@launch
+            result.onSuccess { (file, viewable) ->
+                if (viewable) m.viewing = file
+                else m.message = "Para abrir este archivo, mantenelo presionado y extraelo."
+            }.onFailure { m.message = it.message ?: it.toString() }
         }
     }
 
