@@ -1,10 +1,20 @@
 package app.duofiles.manager
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.duofiles.core.files.*
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +79,7 @@ fun Details(entry: Entry, tint: Color = Color.Unspecified) {
     Text(detailLine(entry.modified, size), style = small, color = tint.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant })
 }
 
-/** Número de elementos directos de una carpeta (para mostrar a la derecha de la fila). */
+/** Número de elementos directos de una carpeta, dentro de un círculo. */
 @Composable
 fun FolderChildCount(entry: Entry, withLabel: Boolean, tint: Color = Color.Unspecified) {
     if (!entry.isDirectory) return
@@ -78,11 +88,21 @@ fun FolderChildCount(entry: Entry, withLabel: Boolean, tint: Color = Color.Unspe
     val count by produceState(FolderSizes.lastCount(path), path, generation) {
         value = FolderSizes.loadCount(entry, generation) ?: value
     }
-    val text = when {
-        count == null -> "…"
-        withLabel -> if (count == 1) "1 elemento" else "$count elementos"
-        else -> count.toString()
+    val number = count?.toString() ?: "…"
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
+            .clip(CircleShape)
+            .background(colors.primaryContainer)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            number,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 12.sp,
+            color = colors.onPrimaryContainer
+        )
     }
-    Text(text, style = MaterialTheme.typography.labelMedium,
-        color = tint.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant })
 }
