@@ -56,6 +56,9 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var index by mutableStateOf(listOf<Entry>())
     var openGroup by mutableStateOf<Path?>(null)
     val gridState = LazyGridState()
+    /** Se conservan mientras dura la búsqueda para volver al mismo sitio tras cerrar el visor. */
+    var results = Results()
+    val groupScroll = HashMap<Path, LazyGridState>()
     var zipPrompt by mutableStateOf<ZipPrompt?>(null)
     val zipCache: java.io.File = java.io.File(app.cacheDir, "incoming/zip")
     var indexing by mutableStateOf(false)
@@ -88,7 +91,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun search(from: Path) {
-        indexJob?.cancel(); index = emptyList(); indexing = true; searching = true; openGroup = null
+        indexJob?.cancel(); index = emptyList(); results = Results(); groupScroll.clear(); indexing = true; searching = true; openGroup = null
         indexJob = viewModelScope.launch {
             val job = coroutineContext[Job]!!
             withContext(Dispatchers.IO) {
@@ -99,7 +102,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             indexing = false
         }
     }
-    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; openGroup = null; index = emptyList() }
+    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; openGroup = null; index = emptyList(); results = Results(); groupScroll.clear() }
 
     fun run(block: () -> Unit) {
         if (busy) return

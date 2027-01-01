@@ -4,6 +4,7 @@ package app.duofiles.manager
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,6 +23,7 @@ import kotlinx.coroutines.withContext
 /** Un ZIP abierto en un panel. La clave vive solo aquí y se pierde al salir. */
 class ZipView(val file: Path, val password: String, val items: List<ZipItem>) {
     var inner by mutableStateOf("")
+    val scroll = HashMap<String, LazyListState>()
 }
 
 class ZipPrompt(val panel: Panel, val file: Path)
@@ -116,7 +118,7 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
                 m.message = "Extraído en $out"
             }
         }, enabled = !m.busy) { Text("Extraer todo al otro panel") }
-        LazyColumn {
+        LazyColumn(state = zip.scroll.getOrPut(zip.inner) { LazyListState() }) {
             items(children, key = { it.path }) { item ->
                 Row(Modifier.fillMaxWidth().combinedClickable(
                     onClick = { activate(); if (item.isDirectory) zip.inner = item.path else view(item) },

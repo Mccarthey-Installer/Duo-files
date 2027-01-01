@@ -10,7 +10,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -26,7 +26,7 @@ import app.duofiles.core.files.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private class Results(val folders: List<Entry> = emptyList(), val groups: List<FolderGroup> = emptyList(), val count: Int = 0)
+class Results(val folders: List<Entry> = emptyList(), val groups: List<FolderGroup> = emptyList(), val count: Int = 0)
 
 private enum class ViewMode(val label: String, val icon: Int) {
     LIST("Lista", R.drawable.ic_view_list), GRID("Cuadrícula", R.drawable.ic_view_grid), DETAIL("Detalles", R.drawable.ic_view_detail)
@@ -49,13 +49,14 @@ fun SearchScreen(m: BrowserModel) {
     var mode by remember { mutableStateOf(ViewMode.entries.firstOrNull { it.name == prefs.getString("view", null) } ?: ViewMode.GRID) }
     var large by remember { mutableStateOf(prefs.getBoolean("viewLarge", true)) }
     var choosing by remember { mutableStateOf(false) }
-    val results by produceState(Results(), m.query, m.index, m.filter) {
+    val results by produceState(m.results, m.query, m.index, m.filter) {
         val query = m.query; val index = m.index; val type = m.filter
         value = withContext(Dispatchers.Default) {
             val found = index.filter { matchesSearch(it.path.name, it.isDirectory, query, type) }
             val (folders, files) = found.partition { it.isDirectory }
             Results(folders, groupByFolder(files), found.size)
         }
+        m.results = value
     }
     val group = results.groups.firstOrNull { it.dir == m.openGroup }
     BackHandler { if (group != null) m.openGroup = null else m.closeSearch() }
@@ -79,7 +80,8 @@ fun SearchScreen(m: BrowserModel) {
     @Composable
     fun cell(thumb: Entry, name: String, click: () -> Unit, hold: (() -> Unit)?, go: (() -> Unit)?) {
         val touch = Modifier.fillMaxWidth().combinedClickable(onClick = click, onLongClick = hold)
-        val side = if (large || mode == ViewMode.GRID) 384 else 192
+        // Píxeles de la miniatura según el tamaño en pantalla.
+        val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
         if (mode == ViewMode.GRID) Column(touch, horizontalAlignment = Alignment.CenterHorizontally) {
             Thumbnail(thumb, Modifier.fillMaxWidth().aspectRatio(1f), side)
             Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -123,7 +125,7 @@ fun SearchScreen(m: BrowserModel) {
                 TextButton({ m.openGroup = null }) { Text("← Carpetas") }
                 Text("${group.dir} (${group.files.size})", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
             }
-            LazyVerticalGrid(columns, state = rememberLazyGridState(), contentPadding = PaddingValues(8.dp),
+            LazyVerticalGrid(columns, state = m.groupScroll.getOrPut(group.dir) { LazyGridState() }, contentPadding = PaddingValues(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(group.files, key = { it.path.toString() }) { result(it) }
             }
