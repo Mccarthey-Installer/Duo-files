@@ -5,6 +5,7 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,6 +39,9 @@ private fun defaultZipName(items: List<Path>): String {
     val base = if (Files.isDirectory(one)) one.name else one.name.substringBeforeLast('.').ifEmpty { one.name }
     return "$base.zip"
 }
+
+/** La ruta real de cada elemento, numerada: pueden venir de carpetas distintas. */
+private fun pathList(items: List<Path>) = items.withIndex().joinToString("\n\n") { "${it.index + 1}. ${it.value}" }
 
 @Composable
 fun Actions(m: BrowserModel) {
@@ -134,7 +138,10 @@ fun Actions(m: BrowserModel) {
             }
             AlertDialog(onDismissRequest = close,
                 title = { Text(if (a.op == Op.MOVE) "Mover al otro panel" else "Copiar al otro panel") },
-                text = { Text("Destino: ${a.other}\n\nSi ya existe un nombre:") },
+                text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Destino: ${a.other}\n\nSi ya existe un nombre, se aplica la opción que elijas.\n\n" +
+                        "Origen (${a.items.size}):\n\n" + pathList(a.items))
+                } },
                 confirmButton = { Column {
                     TextButton({ transfer(Conflict.KEEP_BOTH) }) { Text("Conservar ambos") }
                     TextButton({ transfer(Conflict.SKIP) }) { Text("Omitir") }
@@ -175,7 +182,7 @@ fun Actions(m: BrowserModel) {
         }
         Op.DELETE -> dialog("¿Eliminar ${a.items.size} elemento(s)?", "Eliminar", true, onOk = {
             done(); m.run { a.items.forEach { m.ops.delete(it) } }
-        }) { Text("No se puede deshacer.\n\n" + a.items.joinToString("\n") { it.name }) }
+        }) { Text("No se puede deshacer.\n\n" + pathList(a.items)) }
         Op.ZIP -> {
             var name by remember { mutableStateOf(defaultZipName(a.items)) }
             var protect by remember { mutableStateOf(false) }
@@ -228,6 +235,7 @@ fun Actions(m: BrowserModel) {
                     if (password.length > 99) Text("Más de 99 caracteres: otras aplicaciones podrían no abrirlo.", style = small)
                 }
                 if (replace) Text("Ya existe un archivo con ese nombre. Si lo reemplazás, el anterior se guarda como .bak.", color = error)
+                Text("\nSe van a comprimir (${a.items.size}):\n\n" + pathList(a.items), style = small)
             }
         }
         Op.EXTRACT -> {
@@ -243,19 +251,31 @@ fun Actions(m: BrowserModel) {
             }) {
                 if (locked == true) PasswordField(password, { password = it }, "Contraseña")
                 TextButton({ toOther = !toOther }) { Text("Extraer en: $folder (cambiar)") }
+                Text(pathList(a.items), style = MaterialTheme.typography.bodySmall)
             }
         }
         Op.INFO -> {
             val info by produceState("Calculando…", a) {
                 value = withContext(Dispatchers.IO) { runCatching {
                     var files = 0; var bytes = 0L
-                    a.items.forEach { item -> item.toFile().walk().filter { it.isFile }.forEach { files++; bytes += it.length() } }
                     val one = a.items.singleOrNull()
-                    val date = one?.let { "\nModificado: " + DateFormat.format("dd/MM/yyyy HH:mm", Files.getLastModifiedTime(it).toMillis()) } ?: ""
-                    "${one?.toString() ?: "${a.items.size} elementos en ${a.dir}"}\n\nArchivos: $files\nTamaño: ${sizeText(bytes)}$date"
+                    fun date(item: Path) = "Modificado: " + DateFormat.format("dd/MM/yyyy HH:mm", Files.getLastModifiedTime(item).toMillis())
+                    val each = a.items.mapIndexed { i, item ->
+                        var count = 0; var size = 0L
+                        item.toFile().walk().filter { it.isFile }.forEach { count++; size += it.length() }
+                        files += count; bytes += size
+                        if (one != null) "" else "${i + 1}. $item\n" +
+                            (if (Files.isDirectory(item)) "Archivos: $count\n" else "") +
+                            "Tamaño: ${sizeText(size)}\n${date(item)}"
+                    }
+                    val total = "Archivos: $files\nTamaño: ${sizeText(bytes)}"
+                    if (one != null) "$one\n\n$total\n${date(one)}"
+                    else "${a.items.size} elementos\n$total\n\n" + each.joinToString("\n\n")
                 }.getOrElse { "Error: ${it.message}" } }
             }
-            AlertDialog(onDismissRequest = close, title = { Text("Información") }, text = { Text(info) },
+            // Se puede deslizar y mantener presionado para copiar una ruta.
+            AlertDialog(onDismissRequest = close, title = { Text("Información") },
+                text = { SelectionContainer { Text(info, Modifier.verticalScroll(rememberScrollState())) } },
                 confirmButton = { TextButton(close) { Text("Cerrar") } })
         }
     }
