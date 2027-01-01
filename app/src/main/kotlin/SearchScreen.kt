@@ -92,9 +92,11 @@ fun SearchScreen(m: BrowserModel) {
         }
     }
     // Si una acción abre una carpeta, un ZIP o la pantalla de compartir, se sale del buscador.
+    // Se compara con lo que había al entrar: el panel puede estar ya dentro de un ZIP.
     val startDir = remember { panel.dir }
+    val startZip = remember { panel.zip }
     LaunchedEffect(panel.dir, panel.zip, m.sharing) {
-        if (panel.dir != startDir || panel.zip != null || m.sharing != null) m.closeSearch()
+        if (panel.dir != startDir || panel.zip !== startZip || m.sharing != null) m.closeSearch()
     }
     BackHandler { if (m.picked.isNotEmpty()) m.picked = emptySet() else m.closeSearch() }
 
