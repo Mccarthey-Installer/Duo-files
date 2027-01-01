@@ -148,7 +148,7 @@ fun Actions(m: BrowserModel) {
             AlertDialog(onDismissRequest = close, title = { Text("Crear") },
                 text = {
                     Column {
-                        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().then(autoKeyboard()), singleLine = true,
                             isError = name.isNotEmpty() && !valid)
                         if (name.isNotEmpty() && !valid) Text("Ese nombre no es válido", color = MaterialTheme.colorScheme.error)
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {

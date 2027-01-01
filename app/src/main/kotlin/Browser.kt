@@ -49,6 +49,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var action by mutableStateOf<Action?>(null)
     var sharing by mutableStateOf<List<Path>?>(null)
     var searching by mutableStateOf(false)
+    /** Solo al entrar con «Buscar»: abre el teclado una vez. */
+    var focusSearch = false
     var query by mutableStateOf("")
     var filter by mutableStateOf<SearchFilter?>(null)
     var index by mutableStateOf(listOf<Entry>())
@@ -152,7 +154,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             if (p.selected.isEmpty()) {
-                TextButton({ m.search(m.root) }) { Text("🔍 Buscar") }
+                TextButton({ m.focusSearch = true; m.search(m.root) }) { Text("🔍 Buscar") }
                 ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }
                 TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
                 ToolbarIcon(R.drawable.ic_refresh, "Actualizar") { FolderSizes.invalidate(); m.refresh() }
