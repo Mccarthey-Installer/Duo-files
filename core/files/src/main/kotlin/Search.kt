@@ -41,3 +41,26 @@ fun looksLikeText(path: Path): Boolean = try {
         (0 until n).none { buffer[it] == 0.toByte() }
     }
 } catch (e: IOException) { false }
+
+enum class SearchFilter(val label: String, private vararg val extensions: String) {
+    FOLDERS("Carpetas"),
+    APPS("Apps", "apk", "apks", "xapk"),
+    MUSIC("Música", "mp3", "wav", "flac", "aac", "m4a", "ogg", "opus"),
+    IMAGES("Imágenes", "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic"),
+    VIDEOS("Videos", "mp4", "mkv", "webm", "3gp", "mov", "avi"),
+    DOCUMENTS("Documentos", "pdf", "txt", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "csv", "md"),
+    COMPRESSED("Comprimidos", "zip", "rar", "7z", "tar", "gz");
+
+    fun accepts(name: String, isDirectory: Boolean) =
+        if (this == FOLDERS) isDirectory else !isDirectory && name.substringAfterLast('.', "").lowercase() in extensions
+}
+
+/**
+ * Nombre por el principio (archivos y carpetas), o tipo: ".mp3" o "mp3" traen todos los mp3.
+ * Con un filtro y sin texto se muestra todo lo de ese tipo.
+ */
+fun matchesSearch(name: String, isDirectory: Boolean, query: String, filter: SearchFilter? = null): Boolean {
+    if (filter != null && !filter.accepts(name, isDirectory)) return false
+    if (query.isEmpty()) return filter != null
+    return matchesQuery(name, query) || (!isDirectory && name.substringAfterLast('.', "").equals(query, ignoreCase = true))
+}

@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.widget.ImageView
 import android.widget.VideoView
+import kotlinx.coroutines.launch
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -46,17 +48,19 @@ import kotlinx.coroutines.withContext
 private fun isVisual(p: Path) = kindOf(p) == Kind.IMAGE || p.ext in setOf("mp4", "mkv", "webm", "3gp", "mov")
 
 @Composable
-fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit) {
+fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) -> Unit = {}, close: () -> Unit) {
     val kind = remember(path) { kindOf(path) ?: if (looksLikeText(path)) Kind.TEXT else null }
     if (kind == Kind.TEXT) { Editor(path, dark, exportTo, close); return }
     BackHandler(onBack = close)
-    if (isVisual(path)) { Gallery(path, close); return }
+    val canDelete = exportTo == null
+    if (isVisual(path)) { Gallery(path, canDelete, deleted, close); return }
+    val context = LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
+    val delete = rememberDelete { deleted(it); close() }
     Column(Modifier.fillMaxSize()) {
         Row {
             TextButton(close) { Text("← Volver") }
             Text(path.name, Modifier.weight(1f).padding(top = 14.dp), maxLines = 1)
-            val context = LocalContext.current
-            TextButton({ share(context, listOf(path)) }) { Text("📤 Compartir") }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (kind) {
@@ -65,50 +69,87 @@ fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
                 else -> Text("Es un archivo binario: no se puede mostrar como texto.", Modifier.padding(16.dp))
             }
         }
+        Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.SpaceBetween) {
+            if (canDelete) ViewerButton(R.drawable.ic_delete, "Eliminar") { confirm = true } else Spacer(Modifier)
+            ViewerButton(R.drawable.ic_share, "Compartir") { share(context, listOf(path)) }
+        }
+    }
+    if (confirm) ConfirmDelete(path, { confirm = false }) { delete(path) }
+}
+
+@Composable
+private fun ViewerButton(icon: Int, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    FloatingActionButton(onClick = onClick, modifier = modifier,
+        containerColor = Color(0x99000000), contentColor = Color.White,
+        elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+    ) { Icon(painterResource(icon), label) }
+
+@Composable
+private fun ConfirmDelete(path: Path, dismiss: () -> Unit, yes: () -> Unit) = AlertDialog(
+    onDismissRequest = dismiss, title = { Text("¿Eliminar?") }, text = { Text("${path.name}\n\nNo se puede deshacer.") },
+    dismissButton = { TextButton(dismiss) { Text("Cancelar") } },
+    confirmButton = { TextButton({ dismiss(); yes() }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) } })
+
+/** Borra fuera del hilo principal y avisa solo si de verdad se borró. */
+@Composable
+private fun rememberDelete(done: (Path) -> Unit): (Path) -> Unit {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val current by rememberUpdatedState(done)
+    return { path ->
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { FileOps().delete(path) } }
+            if (result.isSuccess) current(path)
+            else Toast.makeText(context, "No se pudo eliminar: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+        }
     }
 }
 
 /** Desliza entre las imágenes y vídeos de la carpeta, en el mismo orden que el explorador. */
 @Composable
-private fun Gallery(start: Path, close: () -> Unit) {
-    val files by produceState<List<Path>?>(null, start) {
-        value = withContext(Dispatchers.IO) {
+private fun Gallery(start: Path, canDelete: Boolean, deleted: (Path) -> Unit, close: () -> Unit) {
+    var files by remember(start) { mutableStateOf<List<Path>?>(null) }
+    LaunchedEffect(start) {
+        files = withContext(Dispatchers.IO) {
             runCatching { FileOps().list(start.parent).map { it.path }.filter { isVisual(it) } }
                 .getOrDefault(listOf(start))
         }
     }
     val list = files ?: return
-    val pager = rememberPagerState(list.indexOf(start).coerceAtLeast(0)) { list.size }
-    var bar by remember { mutableStateOf(true) }
+    val pager = rememberPagerState(list.indexOf(start).coerceAtLeast(0)) { files?.size ?: 0 }
+    var pending by remember { mutableStateOf<Path?>(null) }
     val context = LocalContext.current
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
-            val file = list[page]
-            if (kindOf(file) == Kind.IMAGE) Zoomable(file) { bar = !bar }
-            else Video(file, pager.settledPage == page, endSpace = 88.dp)
-        }
-        if (bar) Row(Modifier.fillMaxWidth().background(Color(0x99000000))) {
-            TextButton(close) { Text("← Volver", color = Color.White) }
-            Text("${pager.currentPage + 1} / ${list.size}", Modifier.weight(1f).padding(14.dp), color = Color.White)
-        }
-        // Fijo sobre el paginador: no se mueve con el zoom ni el deslizamiento.
-        FloatingActionButton(
-            onClick = { share(context, listOf(list[pager.currentPage])) },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            containerColor = Color(0x99000000), contentColor = Color.White,
-            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-        ) { Icon(painterResource(R.drawable.ic_share), "Compartir") }
+    val delete = rememberDelete { gone ->
+        val rest = files.orEmpty() - listOf(gone).toSet()
+        deleted(gone)
+        if (rest.isEmpty()) close() else files = rest
     }
+    fun current() = list.getOrNull(pager.currentPage.coerceAtMost(list.lastIndex))
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(pager, Modifier.fillMaxSize(), key = { files?.getOrNull(it)?.toString() ?: it }) { page ->
+            val file = list.getOrNull(page) ?: return@HorizontalPager
+            if (kindOf(file) == Kind.IMAGE) Zoomable(file)
+            else Video(file, pager.settledPage == page, bottomSpace = 88.dp)
+        }
+        // Fijos sobre el paginador: no se mueven con el zoom ni el deslizamiento. Para salir, "atrás" de Android.
+        if (canDelete) ViewerButton(R.drawable.ic_delete, "Eliminar", Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+            pending = current()
+        }
+        ViewerButton(R.drawable.ic_share, "Compartir", Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            current()?.let { share(context, listOf(it)) }
+        }
+    }
+    pending?.let { target -> ConfirmDelete(target, { pending = null }) { delete(target) } }
 }
 
 /** Pellizco y doble toque. Solo retiene el deslizamiento cuando hay zoom o dos dedos. */
 @Composable
-private fun Zoomable(path: Path, tap: () -> Unit) {
+private fun Zoomable(path: Path) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.fillMaxSize().clipToBounds()
         .pointerInput(Unit) {
-            detectTapGestures(onTap = { tap() }, onDoubleTap = { scale = if (scale > 1f) 1f else 2.5f; offset = Offset.Zero })
+            detectTapGestures(onDoubleTap = { scale = if (scale > 1f) 1f else 2.5f; offset = Offset.Zero })
         }
         .pointerInput(Unit) {
             awaitEachGesture {
@@ -133,7 +174,7 @@ private fun Zoomable(path: Path, tap: () -> Unit) {
 }
 
 @Composable
-private fun Video(path: Path, current: Boolean, endSpace: Dp = 16.dp) {
+private fun Video(path: Path, current: Boolean, bottomSpace: Dp = 0.dp) {
     if (!current) {
         Box(Modifier.fillMaxSize(), Alignment.Center) { Text("▶", color = Color.Gray) }
         return
@@ -163,10 +204,10 @@ private fun Video(path: Path, current: Boolean, endSpace: Dp = 16.dp) {
             Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { toggle() } })
             if (failed) Text("Este teléfono no puede reproducir el archivo", color = Color.White)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(bottom = bottomSpace), verticalAlignment = Alignment.CenterVertically) {
             TextButton({ toggle() }) { Text(if (playing) "⏸" else "▶", color = Color.White) }
             Slider(position.toFloat(), { position = it.toInt(); player?.seekTo(it.toInt()) },
-                Modifier.weight(1f).padding(end = endSpace), valueRange = 0f..duration.coerceAtLeast(1).toFloat())
+                Modifier.weight(1f).padding(end = 16.dp), valueRange = 0f..duration.coerceAtLeast(1).toFloat())
         }
     }
 }

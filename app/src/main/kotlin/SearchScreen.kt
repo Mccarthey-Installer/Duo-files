@@ -1,7 +1,11 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 package app.duofiles.manager
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,9 +23,9 @@ fun SearchScreen(m: BrowserModel) {
     val panel = m.panels[m.active]
     val context = androidx.compose.ui.platform.LocalContext.current
     BackHandler { m.closeSearch() }
-    val results by produceState(listOf<Entry>(), m.query, m.index) {
-        val query = m.query; val index = m.index
-        value = withContext(Dispatchers.Default) { index.filter { matchesQuery(it.path.name, query) } }
+    val results by produceState(listOf<Entry>(), m.query, m.index, m.filter) {
+        val query = m.query; val index = m.index; val type = m.filter
+        value = withContext(Dispatchers.Default) { index.filter { matchesSearch(it.path.name, it.isDirectory, query, type) } }
     }
     fun reveal(e: Entry) {
         m.closeSearch(); m.open(panel, e.path.parent); panel.selected = setOf(e.path); m.action = null
@@ -30,14 +34,19 @@ fun SearchScreen(m: BrowserModel) {
         Row {
             TextButton({ m.closeSearch() }) { Text("←") }
             OutlinedTextField(m.query, { m.query = it }, Modifier.weight(1f), singleLine = true,
-                placeholder = { Text("Nombre o .apk") },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_search), "Buscar") },
                 trailingIcon = { if (m.query.isNotEmpty()) TextButton({ m.query = "" }) { Text("✕") } })
         }
         Row {
             TextButton({ m.search(panel.dir) }) { Text("En esta carpeta") }
             TextButton({ m.search(m.root) }) { Text("En todo el almacenamiento") }
         }
-        Text((if (m.indexing) "Buscando… " else "") + if (m.query.isEmpty()) "${m.index.size} elementos" else "${results.size} resultados",
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
+            SearchFilter.entries.forEach { type ->
+                FilterChip(m.filter == type, { m.filter = if (m.filter == type) null else type }, { Text(type.label) })
+            }
+        }
+        Text((if (m.indexing) "Buscando… " else "") + if (m.query.isEmpty() && m.filter == null) "${m.index.size} elementos" else "${results.size} resultados",
             Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelMedium)
         LazyColumn {
             items(results, key = { it.path.toString() }) { e ->
@@ -51,8 +60,14 @@ fun SearchScreen(m: BrowserModel) {
                     },
                     onLongClick = { reveal(e); m.action = Action(Op.MENU, listOf(e.path), e.path.parent, m.panels[1 - m.active].dir) },
                 ).padding(12.dp)) {
-                    Text("${icon(e)} ${e.path.name}")
-                    Text((if (e.isDirectory) "Carpeta · " else "Archivo · ") + e.path.parent, style = MaterialTheme.typography.labelSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Thumbnail(e)
+                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                            Text(e.path.name)
+                            Details(e)
+                            Text(e.path.parent.toString(), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     TextButton({ reveal(e) }) { Text("Ir a la ubicación") }
                 }
             }

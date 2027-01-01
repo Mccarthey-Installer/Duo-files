@@ -34,8 +34,8 @@ fun ShareScreen(m: BrowserModel, files: List<Path>) {
                     Thumbnail(entry)
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
                         Text("${i + 1}. ${path.name}")
-                        Text(if (Files.exists(path)) sizeText(entry.size) else "Ya no existe",
-                            style = MaterialTheme.typography.labelSmall)
+                        if (Files.exists(path)) Details(entry)
+                        else Text("Ya no existe", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

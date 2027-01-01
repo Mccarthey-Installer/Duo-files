@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.duofiles.core.files.Entry
@@ -58,11 +59,13 @@ fun Thumbnail(entry: Entry) {
             withContext(Dispatchers.IO) { runCatching { load(entry) }.getOrNull()?.also { cache.put(key, it) } }
         }
     }
-    Box(Modifier.size(56.dp), Alignment.Center) {
+    Box(Modifier.size(44.dp), Alignment.Center) {
         val image = bitmap
         if (image != null) {
             Image(image.asImageBitmap(), null, Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
             if (entry.path.ext in videos) Text("▶", color = androidx.compose.ui.graphics.Color.White, fontSize = 22.sp)
-        } else Text(icon(entry), fontSize = 36.sp)
+        } else if (!entry.isDirectory && entry.path.ext in setOf("zip", "rar"))
+            Image(painterResource(R.drawable.ic_zip), "Comprimido", Modifier.size(40.dp))
+        else Text(icon(entry), fontSize = 30.sp)
     }
 }

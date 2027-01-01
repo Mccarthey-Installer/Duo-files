@@ -46,6 +46,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var sharing by mutableStateOf<List<Path>?>(null)
     var searching by mutableStateOf(false)
     var query by mutableStateOf("")
+    var filter by mutableStateOf<SearchFilter?>(null)
     var index by mutableStateOf(listOf<Entry>())
     var indexing by mutableStateOf(false)
     private var indexJob: Job? = null
@@ -87,14 +88,14 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             indexing = false
         }
     }
-    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; index = emptyList() }
+    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; index = emptyList() }
 
     fun run(block: () -> Unit) {
         if (busy) return
         busy = true; cancel.set(false)
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching(block) }.onFailure { message = it.message ?: it.toString() }
-            busy = false; refresh()
+            busy = false; FolderSizes.invalidate(); refresh()
         }
     }
     fun cancel() = cancel.set(true)
@@ -105,7 +106,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     val m: BrowserModel = viewModel()
     var single by remember { mutableStateOf(false) }
     val viewing = m.viewing
-    if (viewing != null) { Viewer(viewing, dark) { m.viewing = null; m.refresh() }; return }
+    if (viewing != null) { Viewer(viewing, dark, deleted = { gone -> m.index = m.index.filterNot { it.path == gone } }) { m.viewing = null; FolderSizes.invalidate(); m.refresh() }; return }
     if (m.searching) { SearchScreen(m); return }
     val sharing = m.sharing
     if (sharing != null) { ShareScreen(m, sharing); return }
@@ -124,7 +125,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                 }) { Text("⇄") }
                 TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
                 if (single) TextButton({ m.active = 1 - m.active }) { Text("Panel ${m.active + 1}") }
-                TextButton({ m.refresh() }) { Text("↻") }
+                TextButton({ FolderSizes.invalidate(); m.refresh() }) { Text("↻") }
                 TextButton(toggleTheme) { Text("Tema") }
             } else {
                 TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
@@ -176,9 +177,7 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
                     Thumbnail(e)
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
                         Text(e.path.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
-                        if (isBackupName(e.path.name)) Text(if (e.isDirectory) "Copia de seguridad" else "Copia de seguridad · ${sizeText(e.size)}",
-                            style = MaterialTheme.typography.labelSmall, color = colors.tertiary)
-                        else if (!e.isDirectory) Text(sizeText(e.size), style = MaterialTheme.typography.labelSmall)
+                        Details(e)
                     }
                 }
             }
@@ -189,6 +188,6 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
 private val audio = setOf("mp3", "wav", "flac", "aac", "m4a", "ogg")
 fun icon(e: Entry) = if (isBackupName(e.path.name)) "🕘" else if (e.isDirectory) "📁" else if (e.path.ext in audio) "🎵" else when (kindOf(e.path)) {
     Kind.TEXT -> "📝"; Kind.IMAGE -> "🖼️"; Kind.MEDIA -> "🎬"; Kind.PDF -> "📕"
-    null -> if (e.path.ext in setOf("zip", "rar")) "🗜️" else if (e.path.ext == "apk") "📦" else "📄"
+    null -> if (e.path.ext == "apk") "📦" else "📄"
 }
-fun sizeText(b: Long) = if (b < 1024) "$b B" else if (b < 1048576) "${b / 1024} KB" else "%.1f MB".format(b / 1048576.0)
+fun sizeText(b: Long) = formatSize(b)
