@@ -340,8 +340,8 @@ private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: 
             Text("↑ ${panel.dir}", Modifier.weight(1f).clickable(onClick = up).padding(8.dp),
                 style = MaterialTheme.typography.labelMedium)
         }
-        // Contador solo en modo un panel.
-        if (single && panel.loaded == panel.dir) {
+        // Contador de contenido (un panel y doble panel).
+        if (panel.loaded == panel.dir) {
             val summary = buildString {
                 if (folders > 0) append("$folders carpeta${if (folders == 1) "" else "s"}")
                 if (folders > 0 && files > 0) append(" · ")
@@ -372,9 +372,14 @@ private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: 
                         Text(e.path.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium, color = tint)
                         Details(e, tint)
                     }
+                    // Cantidad de elementos dentro de cada carpeta.
+                    if (e.isDirectory) {
+                        FolderChildCount(e, withLabel = single,
+                            tint = if (e.path.name in panel.arrived) green else Color.Unspecified)
+                    }
                     // Casillas siempre visibles en modo un panel.
                     if (single) {
-                        Box(Modifier.clickable { onToggle(e) }) {
+                        Box(Modifier.clickable { onToggle(e) }.padding(start = 4.dp)) {
                             SelectCircle(e.path in panel.selected)
                         }
                     }

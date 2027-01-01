@@ -137,12 +137,22 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
         }
     }
 
+    val folders = children.count { it.isDirectory }
+    val files = children.size - folders
     Column(modifier.fillMaxHeight().padding(2.dp).border(1.dp, if (active) colors.primary else colors.outlineVariant)) {
         Row(Modifier.fillMaxWidth().background(if (active) colors.primaryContainer else colors.surfaceVariant)) {
             Text("‹", Modifier.clickable { activate(); m.zipUp(panel) }.padding(12.dp), style = MaterialTheme.typography.titleLarge)
             Text("🗜 ${zip.file.name}/${zip.inner}", Modifier.weight(1f).clickable { activate(); m.zipUp(panel) }.padding(8.dp),
                 style = MaterialTheme.typography.labelMedium)
         }
+        val summary = buildString {
+            if (folders > 0) append("$folders carpeta${if (folders == 1) "" else "s"}")
+            if (folders > 0 && files > 0) append(" · ")
+            if (files > 0) append("$files archivo${if (files == 1) "" else "s"}")
+            if (isEmpty()) append("Vacío")
+        }
+        Text(summary, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         TextButton({
             activate()
             m.run {

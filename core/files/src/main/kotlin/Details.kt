@@ -39,3 +39,8 @@ fun folderSize(dir: Path, cancelled: () -> Boolean = { false }): Long {
     if (cancelled()) throw Cancelled()
     return total
 }
+
+/** Número de elementos directos (archivos + carpetas) dentro de la carpeta. */
+fun folderChildCount(dir: Path): Int = try {
+    Files.newDirectoryStream(dir).use { it.count() }
+} catch (_: Exception) { 0 }

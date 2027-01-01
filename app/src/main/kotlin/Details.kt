@@ -14,15 +14,16 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-/** Pesos de carpeta ya calculados. Al refrescar se recalculan, mostrando mientras el valor anterior. */
+/** Pesos y conteos de carpeta ya calculados. Al refrescar se recalculan, mostrando mientras el valor anterior. */
 object FolderSizes {
     var generation by mutableStateOf(0)
         private set
-    private val known = ConcurrentHashMap<String, Pair<Int, Long>>()
+    private val known = ConcurrentHashMap<String, Triple<Int, Long, Int>>() // gen, size, childCount
     private val slots = Semaphore(2)
 
     fun invalidate() { generation++ }
     fun last(path: String) = known[path]?.second
+    fun lastCount(path: String) = known[path]?.third
 
     suspend fun load(entry: Entry, wanted: Int): Long? {
         val key = entry.path.toString()
@@ -30,8 +31,23 @@ object FolderSizes {
         return slots.withPermit {
             withContext(Dispatchers.IO) {
                 val size = runCatching { folderSize(entry.path) { !isActive } }.getOrNull()
+                val count = runCatching { folderChildCount(entry.path) }.getOrDefault(0)
                 ensureActive()
-                size?.also { known[key] = wanted to it }
+                size?.also { known[key] = Triple(wanted, it, count) }
+            }
+        }
+    }
+
+    suspend fun loadCount(entry: Entry, wanted: Int): Int? {
+        val key = entry.path.toString()
+        known[key]?.let { if (it.first == wanted) return it.third }
+        return slots.withPermit {
+            withContext(Dispatchers.IO) {
+                val size = runCatching { folderSize(entry.path) { !isActive } }.getOrNull() ?: 0L
+                val count = runCatching { folderChildCount(entry.path) }.getOrDefault(0)
+                ensureActive()
+                known[key] = Triple(wanted, size, count)
+                count
             }
         }
     }
@@ -51,4 +67,22 @@ fun Details(entry: Entry, tint: Color = Color.Unspecified) {
         folder
     }
     Text(detailLine(entry.modified, size), style = small, color = tint.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant })
+}
+
+/** Número de elementos directos de una carpeta (para mostrar a la derecha de la fila). */
+@Composable
+fun FolderChildCount(entry: Entry, withLabel: Boolean, tint: Color = Color.Unspecified) {
+    if (!entry.isDirectory) return
+    val path = entry.path.toString()
+    val generation = FolderSizes.generation
+    val count by produceState(FolderSizes.lastCount(path), path, generation) {
+        value = FolderSizes.loadCount(entry, generation) ?: value
+    }
+    val text = when {
+        count == null -> "…"
+        withLabel -> if (count == 1) "1 elemento" else "$count elementos"
+        else -> count.toString()
+    }
+    Text(text, style = MaterialTheme.typography.labelMedium,
+        color = tint.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant })
 }
