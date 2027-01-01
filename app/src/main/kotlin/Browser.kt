@@ -53,6 +53,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     val panels = listOf(Panel(root), Panel(root))
     var active by mutableStateOf(0)
     var busy by mutableStateOf(false)
+    /** Copiar y mover no muestran barra de progreso. */
+    var transferring = false
     var operations by mutableStateOf(0)
     /** Selección del buscador. Vive aquí para que celdas y botones lean siempre el valor actual. */
     var picked by mutableStateOf(setOf<Path>())
@@ -202,14 +204,26 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     /** Copia o mueve sin reemplazar nunca: si el nombre ya existe, quedan los dos. */
     fun transfer(items: List<Path>, to: Path, move: Boolean, done: (List<String>) -> Unit) {
         val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
-        run(after = { done(arrived.toList()) }) {
-            try { ops.transfer(items, to, move, Conflict.KEEP_BOTH) { arrived.add(it) } }
-            finally {
-                if (move) items.forEach { from ->
-                    val name = if (from.name in arrived) from.name else arrived.singleOrNull().takeIf { items.size == 1 }
-                    if (name != null) followDownload(from, to.resolve(name))
+        if (busy) return
+        busy = true; transferring = true; cancel.set(false)
+        viewModelScope.launch {
+            // Sin barra y sin revisar antes las carpetas de descarga: eso era lo que demoraba.
+            withContext(Dispatchers.IO) { runCatching { ops.transfer(items, to, move, Conflict.KEEP_BOTH) { arrived.add(it) } } }
+                .onFailure { message = it.message ?: it.toString() }
+            val names = arrived.toList()
+            done(names)
+            busy = false; transferring = false; operations++; FolderSizes.invalidate(); refresh()
+            // El historial se pone al día después, sin hacer esperar.
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    downloads.created(names.map { to.resolve(it) })
+                    if (move) items.forEach { from ->
+                        val name = if (from.name in names) from.name else names.singleOrNull().takeIf { items.size == 1 }
+                        if (name != null) followDownload(from, to.resolve(name))
+                    }
                 }
             }
+            recordDownloads()
         }
     }
 
@@ -369,11 +383,13 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
 
 /** Al eliminar solo se muestra el avance, sin animaciones. */
 @Composable
-fun BusyRow(m: BrowserModel) = Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+fun BusyRow(m: BrowserModel) {
+    if (!m.transferring) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
     val deleting = m.deleting
     if (deleting != null) Text(deleting, Modifier.weight(1f).padding(16.dp))
     else LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
     TextButton({ m.cancel() }) { Text("Cancelar") }
+    }
 }
 
 @Composable

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,7 +32,8 @@ fun FolderPicker(m: BrowserModel, start: Path, label: String, canPick: (Path) ->
     // «Atrás» sube una carpeta; en la principal cierra.
     Dialog({ if (dir == m.root) close() else { dir = dir.parent } },
         DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Surface(Modifier.fillMaxSize()) {
+        // No ocupa toda la pantalla: así los botones nunca quedan bajo la barra del teléfono.
+        Surface(Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.85f), RoundedCornerShape(28.dp)) {
             Column {
                 val crumbs = generateSequence(dir) { if (it == m.root) null else it.parent }.toList().reversed()
                 val path = rememberScrollState()

@@ -105,6 +105,17 @@ class DownloadLog(private val store: Path, private val roots: List<Path>) {
         return found.keys
     }
 
+    /** Copias y traslados propios: se anotan para que no cuenten como descargas. */
+    @Synchronized fun created(paths: List<Path>) {
+        for (path in paths) {
+            if (roots.none { path.startsWith(it) } || !Files.exists(path)) continue
+            Files.walk(path).use { all ->
+                all.filter { Files.isRegularFile(it) }.forEach { items[it] = Download(it, 0, Files.size(it), 'I') }
+            }
+        }
+        save()
+    }
+
     /** Lo que apareció durante una operación propia (copiar, extraer…) no es una descarga. */
     @Synchronized fun internal(before: Set<Path>) {
         for ((path, a) in files()) {
