@@ -3,6 +3,8 @@ package app.duofiles.manager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.inputmethod.*
@@ -54,6 +56,7 @@ private fun scopeFor(name: String): String? = when (name.substringAfterLast('.',
     "java" -> "source.java"
     "py" -> "source.python"
     "md", "markdown" -> "text.html.markdown"
+    "sh", "bash" -> "source.shell"
     else -> null
 }
 
@@ -70,15 +73,15 @@ private fun ensureTextMate(context: Context) {
                 AssetsFileResolver(context.applicationContext.assets)
             )
             val themeRegistry = ThemeRegistry.getInstance()
-            for (name in arrayOf("darcula", "quietlight", "ayu-dark", "solarized_dark")) {
+            for (name in arrayOf("darcula", "mtlight", "quietlight", "ayu-dark", "solarized_dark")) {
                 val path = "textmate/$name.json"
                 val stream = FileProviderRegistry.getInstance().tryGetInputStream(path)
                     ?: throw IllegalStateException("No se encontró el tema $path")
                 val model = ThemeModel(IThemeSource.fromInputStream(stream, path, null), name)
-                if (name != "quietlight") model.isDark = true
+                if (name != "quietlight" && name != "mtlight") model.isDark = true
                 themeRegistry.loadTheme(model)
             }
-            themeRegistry.setTheme("quietlight")
+            themeRegistry.setTheme("mtlight")
             GrammarRegistry.getInstance().loadGrammars("textmate/languages.json")
             textMateReady = true
             textMateError = null
@@ -91,6 +94,45 @@ private fun ensureTextMate(context: Context) {
 
 /** Enter (físico o en pantalla) vacía el documento si está todo seleccionado. */
 class DuoEditor(context: Context) : CodeEditor(context) {
+    /** Pintar cada color del código con su propio color, como MT Manager. */
+    var swatches = false
+    private val swatchPaint = Paint()
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!swatches || searcher.hasQuery()) return
+        val paint = textPaint
+        val originalColor = paint.color
+        val height = rowHeight.toFloat()
+        val baseline = getRowBaseline(0) - height
+        val left = measureTextRegionOffset()
+        val background = colorScheme.getColor(EditorColorScheme.WHOLE_BACKGROUND)
+        for (line in firstVisibleLine..minOf(lastVisibleLine, text.lineCount - 1)) {
+            val value = text.getLineString(line)
+            for (color in hexColors(value)) {
+                // Con texto marcado encima se deja ver la selección.
+                if (cursor.isSelected) {
+                    val start = text.getCharIndex(line, color.start)
+                    if (start < cursor.right && start + (color.end - color.start) > cursor.left) continue
+                }
+                val fill = flatten(color.argb, background)
+                swatchPaint.color = fill
+                for (column in color.start until color.end) {
+                    val x = getCharOffsetX(line, column)
+                    val y = getCharOffsetY(line, column)
+                    val glyph = value.substring(column, column + 1)
+                    val width = paint.measureText(glyph)
+                    if (x < left - 1 || y < 0 || y - height > this.height.toFloat()) continue
+                    canvas.drawRect(x, y - height, x + width, y, swatchPaint)
+                    paint.color = textOn(fill)
+                    canvas.drawText(glyph, x, y + baseline, paint)
+                    if (!cursor.isSelected && cursor.leftLine == line && cursor.leftColumn == column)
+                        canvas.drawRect(x, y - height, x + 3f, y, paint)
+                }
+            }
+        }
+        paint.color = originalColor
+    }
     init {
         inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -188,9 +230,16 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEdit
             ensureTextMate(context)
             val scope = scopeFor(path.fileName.toString())
             if (scope != null && textMateReady) {
-                ThemeRegistry.getInstance().setTheme(if (dark) "darcula" else "quietlight")
+                ThemeRegistry.getInstance().setTheme(if (dark) "darcula" else "mtlight")
                 colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
                 setEditorLanguage(TextMateLanguage.create(scope, true))
+                swatches = scope != "source.shell" && scope != "text.html.markdown"
+                if (!dark) {
+                    colorScheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, 0xFFFFFFFF.toInt())
+                    colorScheme.setColor(EditorColorScheme.LINE_NUMBER, 0xFF999999.toInt())
+                    colorScheme.setColor(EditorColorScheme.LINE_DIVIDER, 0xFFDDDDDD.toInt())
+                    colorScheme.setColor(EditorColorScheme.CURRENT_LINE, 0xFFFFFAE3.toInt())
+                }
             } else if (scope != null && textMateError != null) {
                 // Se verá en el toast al abrir; no bloquea el editor.
             }
@@ -301,7 +350,7 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEdit
             update = { ed ->
                 val scope = scopeFor(path.fileName.toString())
                 if (scope != null && textMateReady) {
-                    val wanted = if (dark) "darcula" else "quietlight"
+                    val wanted = if (dark) "darcula" else "mtlight"
                     ThemeRegistry.getInstance().setTheme(wanted)
                     if (ed.colorScheme !is TextMateColorScheme) {
                         ed.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
@@ -312,6 +361,16 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEdit
                 }
             })
         else Text("No se pudo abrir: ${loaded.exceptionOrNull()?.message ?: "codificación no compatible"}")
+        // Barra de símbolos, solo en archivos de código.
+        if (loaded.isSuccess && scopeFor(path.fileName.toString()) != null)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                for (symbol in listOf("→", "/", "+", "-", "*", "=", "<", ">", "{", "}", "(", ")", ";", "\"", "$")) {
+                    val typed = if (symbol == "→") "\t" else symbol
+                    TextButton({ editor.insertText(typed, typed.length) }, Modifier.width(52.dp), contentPadding = PaddingValues(0.dp)) {
+                        Text(symbol, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
     }
     if (leaving) Confirm("¿Salir sin guardar los cambios?", { leaving = false }, close)
 }

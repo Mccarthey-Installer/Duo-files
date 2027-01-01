@@ -64,6 +64,11 @@
         "meta.embedded.block.xml": "xml",
         "meta.embedded.block.python": "python"
       }
+    },
+    {
+      "grammar": "textmate/shellscript/syntaxes/shellscript.tmLanguage.json",
+      "name": "shellscript",
+      "scopeName": "source.shell"
     }
   ]
 }
