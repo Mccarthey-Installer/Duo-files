@@ -80,7 +80,7 @@ fun Actions(m: BrowserModel) {
             val original = originalName(backup.name)!!
             val exists = Files.exists(backup.resolveSibling(original))
             dialog("Restaurar original", if (exists) "Reemplazar" else "Restaurar", true, onOk = {
-                done(); m.run {
+                done(); m.run(outputs = { listOf(backup.resolveSibling(original)) }) {
                     restoreBackup(backup, exists) { m.cancelled() }
                     m.message = "Se restauró “$original”. La copia de seguridad se conserva."
                 }
@@ -105,7 +105,7 @@ fun Actions(m: BrowserModel) {
         Op.RENAME -> {
             var name by remember { mutableStateOf(a.items[0].name) }
             dialog("Renombrar", "Aceptar", true, onOk = {
-                done(); m.run { m.ops.rename(a.items[0], name); m.followDownload(a.items[0], a.items[0].resolveSibling(name)) }
+                done(); m.rename(a.items[0], name)
             }) {
                 OutlinedTextField(name, { name = it }, singleLine = true)
             }
@@ -117,7 +117,7 @@ fun Actions(m: BrowserModel) {
                 var made: Path? = null
                 // Solo si se creó: la lista baja hasta lo nuevo y lo muestra en verde.
                 val panel = m.panels[m.active]
-                done(); m.run(after = { made?.let { m.showCreated(panel, a.dir, it.name) } }) { made = make() }
+                done(); m.run(after = { made?.let { m.showCreated(panel, a.dir, it.name) } }, outputs = { listOfNotNull(made) }) { made = make() }
             }
             AlertDialog(onDismissRequest = close, title = { Text("Crear") },
                 text = {
@@ -173,7 +173,7 @@ fun Actions(m: BrowserModel) {
                     val overwrite = replace; val key = if (protect) password else ""
                     var made = false
                     // Solo si terminó bien: la lista baja hasta el ZIP y lo marca en verde, sin abrirlo.
-                    done(); m.run(after = { if (made) m.showZip(output) }) {
+                    done(); m.run(after = { if (made) m.showZip(output) }, outputs = { if (made) listOf(output) else emptyList() }) {
                         compress(a.items, output, key, overwrite) { m.cancelled() }
                         made = true
                     }
@@ -218,7 +218,8 @@ fun Actions(m: BrowserModel) {
                 value = withContext(Dispatchers.IO) { a.items.any { runCatching { zipEncrypted(it) }.getOrDefault(false) } }
             }
             dialog("Extraer ZIP", "Extraer", locked == false || (locked == true && password.isNotEmpty()), onOk = {
-                done(); m.run { a.items.forEach { extract(it, folder, password) { m.cancelled() } } }
+                done(); val extracted = ArrayList<Path>()
+                m.run(outputs = { extracted }) { a.items.forEach { extracted.add(extract(it, folder, password) { m.cancelled() }) } }
             }) {
                 if (locked == true) PasswordField(password, { password = it }, "Contraseña")
                 TextButton({

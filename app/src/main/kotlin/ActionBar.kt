@@ -45,7 +45,7 @@ fun ActionBar(m: BrowserModel, selection: () -> List<Path>, act: (Op) -> Unit, s
                             }
                             MenuItem.EDIT -> one?.let { m.opened(panel, it.name); done(); m.viewing = it }
                             MenuItem.OPEN_WITH -> one?.let { openWith(context, it); done() }
-                            MenuItem.DUPLICATE -> { done(); m.run { items.forEach { m.ops.copy(it, it.parent, Conflict.KEEP_BOTH) } } }
+                            MenuItem.DUPLICATE -> { done(); val copies = ArrayList<java.nio.file.Path>(); m.run(outputs = { copies }) { items.forEach { item -> m.ops.copy(item, item.parent, Conflict.KEEP_BOTH)?.let { copies.add(it) } } } }
                             MenuItem.COMPRESS -> act(Op.ZIP)
                             MenuItem.RENAME -> act(Op.RENAME)
                             MenuItem.INFO -> act(Op.INFO)

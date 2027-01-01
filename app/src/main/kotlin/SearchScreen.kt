@@ -101,7 +101,7 @@ fun SearchScreen(m: BrowserModel) {
     }
     fun act(op: Op) {
         val items = chosen()
-        if (items.isNotEmpty() && !m.busy) m.action = Action(op, items, items.first().parent)
+        if (items.isNotEmpty() && m.free()) m.action = Action(op, items, items.first().parent)
     }
     LaunchedEffect(m.filter, m.query) { m.picked = emptySet() }
     // El historial se relee mientras está a la vista, para que entren las descargas nuevas.
@@ -250,7 +250,6 @@ fun SearchScreen(m: BrowserModel) {
             // Misma altura que la barra de selección: la lista no salta al marcar la primera casilla.
             (if (m.recents) Modifier.heightIn(min = 48.dp).wrapContentHeight() else Modifier).padding(horizontal = 12.dp),
             style = MaterialTheme.typography.labelMedium)
-        if (m.busy) BusyRow(m)
         // Cada lista conserva su posición: al volver de una carpeta o del visor queda donde estaba.
         if (m.recents && m.showGone) GoneList(m.gone, Modifier.weight(1f)) { m.forgetGone() }
         else key(scroll) {

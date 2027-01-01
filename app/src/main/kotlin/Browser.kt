@@ -57,14 +57,10 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var single by mutableStateOf(false)
     /** El buscador, sus categorías y «Reciente» se comportan como un solo panel. */
     val onePanel get() = single || searching
-    /** Copiar y mover no muestran barra de progreso. */
-    var transferring = false
     var operations by mutableStateOf(0)
     /** Selección del buscador. Vive aquí para que celdas y botones lean siempre el valor actual. */
     var picked by mutableStateOf(setOf<Path>())
     var message by mutableStateOf<String?>(null)
-    /** Avance de un borrado en curso; null si no hay ninguno. */
-    var deleting by mutableStateOf<String?>(null)
     /** Solo existe si quedó algo sin eliminar. */
     var deleteReport by mutableStateOf<DeleteReport?>(null)
     var viewing by mutableStateOf<Path?>(null)
@@ -216,15 +212,15 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     /** Copia o mueve sin reemplazar nunca: si el nombre ya existe, quedan los dos. */
     fun transfer(items: List<Path>, to: Path, move: Boolean, done: (List<String>) -> Unit) {
         val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
-        if (busy) return
-        busy = true; transferring = true; cancel.set(false)
+        if (!free()) return
+        busy = true; cancel.set(false)
         viewModelScope.launch {
-            // Sin barra y sin revisar antes las carpetas de descarga: eso era lo que demoraba.
+            // Sin revisar antes las carpetas de descarga: eso era lo que demoraba.
             withContext(Dispatchers.IO) { runCatching { ops.transfer(items, to, move, Conflict.KEEP_BOTH) { arrived.add(it) } } }
                 .onFailure { message = it.message ?: it.toString() }
             val names = arrived.toList()
             done(names)
-            busy = false; transferring = false; operations++; FolderSizes.invalidate(); refresh()
+            busy = false; operations++; FolderSizes.invalidate(); refresh()
             // El historial se pone al día después, sin hacer esperar.
             withContext(Dispatchers.IO) {
                 runCatching {
@@ -249,7 +245,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
 
     /** Doble panel: copiar o mover va directo a la carpeta abierta en el otro panel. */
     fun sendToOtherPanel(items: List<Path>, move: Boolean) {
-        if (busy || items.isEmpty()) return
+        if (items.isEmpty() || !free()) return
         val to = otherPanelFolder() ?: return
         val source = panels[active]
         val receiver = panels[1 - active]
@@ -281,28 +277,43 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         p.created = null; p.arrived = p.arrived.filterNot { it == name }.toSet()
     }
 
-    /** [after] corre también si la operación falla a medias o se cancela. */
-    fun run(after: () -> Unit = {}, block: () -> Unit) {
-        if (busy) return
+    /** false (con aviso) mientras otra operación no haya terminado. */
+    fun free(): Boolean {
+        if (busy) message = "Todavía se está terminando la operación anterior."
+        return !busy
+    }
+
+    /**
+     * [after] corre apenas termina [block], también si falla a medias. [outputs] es lo que creó:
+     * se anota después, sin hacer esperar, para que no cuente como descarga.
+     */
+    fun run(after: () -> Unit = {}, outputs: () -> List<Path> = { emptyList() }, block: () -> Unit) {
+        if (!free()) return
         busy = true; cancel.set(false)
         viewModelScope.launch {
-            // Lo que exista antes puede ser descarga; lo que cree la operación, no.
-            val before = withContext(Dispatchers.IO) { runCatching { downloads.scan(dates, ::systemChange) }.getOrNull() }
             withContext(Dispatchers.IO) { runCatching(block) }.onFailure { message = it.message ?: it.toString() }
-            if (before != null) withContext(Dispatchers.IO) { runCatching { downloads.internal(before) } }
             after()
-            busy = false; operations++; FolderSizes.invalidate(); refresh(); recordDownloads()
+            busy = false; operations++; FolderSizes.invalidate(); refresh()
+            withContext(Dispatchers.IO) { runCatching { downloads.created(outputs()) } }
+            recordDownloads()
         }
     }
-    fun cancel() = cancel.set(true)
+
+    /** Lo que ya era una descarga lo sigue siendo con su nombre nuevo. */
+    fun rename(from: Path, name: String) {
+        val to = from.resolveSibling(name)
+        run(outputs = {
+            if (java.nio.file.Files.exists(to) && downloads.downloads().none { it.path.startsWith(to) }) listOf(to) else emptyList()
+        }) { ops.rename(from, name); followDownload(from, to) }
+    }
 
     /** Primero borra y comprueba; la lista se actualiza después, con lo que de verdad quedó. */
     fun delete(items: List<Path>) {
         if (busy) { message = "Hay otra operación en curso. No se eliminó nada: esperá a que termine."; return }
-        busy = true; cancel.set(false); deleting = "Eliminando 0 de ${items.size}…"
+        busy = true; cancel.set(false)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { ops.deleteAll(items) { deleting = "Eliminando $it de ${items.size}…" } }
+                runCatching { ops.deleteAll(items) }
             }
             result.onSuccess { report ->
                 // Avisa a Android para que otras aplicaciones no sigan listando lo borrado.
@@ -312,7 +323,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (report.pending.isNotEmpty()) deleteReport = report
             }.onFailure { message = "No se pudo completar la eliminación: ${it.message}" }
-            deleting = null; busy = false; operations++; FolderSizes.invalidate(); refresh(); recordDownloads()
+            busy = false; operations++; FolderSizes.invalidate(); refresh(); recordDownloads()
         }
     }
 }
@@ -349,7 +360,6 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         if (p.selected.isNotEmpty()) p.selected = emptySet() else m.back(p)
     }
     Column(Modifier.fillMaxSize()) {
-        if (m.busy) BusyRow(m)
         Row(Modifier.weight(1f)) {
             m.panels.forEachIndexed { i, panel ->
                 val zip = panel.zip
@@ -374,7 +384,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         if (p.selected.isEmpty())
             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 TextButton({ m.focusSearch = true; m.search(m.root) }) { Text("🔍 Buscar") }
-                ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir) }
+                ToolbarIcon(R.drawable.ic_add, "Crear", p.zip == null) { if (m.free()) m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir) }
                 TextButton({ m.single = !m.single }) { Text(if (m.single) "◫ Doble" else "▢ Uno") }
                 TextButton(toggleTheme) { Text("Tema") }
                 TextButton({ m.openRecents() }) { Text("Reciente") }
@@ -384,7 +394,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                 TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
                 TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
             }
-            ActionBar(m, { p.visibleSelection }, act = { if (!m.busy) m.action = m.actionFor(it)
+            ActionBar(m, { p.visibleSelection }, act = { if (m.free()) m.action = m.actionFor(it)
             }) {
                 val items = p.visibleSelection
                 val files = items.filter { !java.nio.file.Files.isDirectory(it) }
@@ -397,17 +407,6 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     Actions(m)
     ZipPasswordDialog(m)
     ApkDialog(m)
-}
-
-/** Al eliminar solo se muestra el avance, sin animaciones. */
-@Composable
-fun BusyRow(m: BrowserModel) {
-    if (!m.transferring) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-    val deleting = m.deleting
-    if (deleting != null) Text(deleting, Modifier.weight(1f).padding(16.dp))
-    else LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
-    TextButton({ m.cancel() }) { Text("Cancelar") }
-    }
 }
 
 @Composable

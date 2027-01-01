@@ -153,7 +153,7 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
         }
         Text(summary, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-        TextButton({ activate(); everything = true }, enabled = !m.busy) { Text(if (m.single) "Extraer todo…" else "Extraer todo al otro panel") }
+        TextButton({ activate(); if (m.free()) everything = true }) { Text(if (m.single) "Extraer todo…" else "Extraer todo al otro panel") }
         LazyColumn(state = zip.scroll.getOrPut(zip.inner) { LazyListState() }) {
             items(children, key = { it.path }) { item ->
                 Row(Modifier.fillMaxWidth().combinedClickable(
@@ -179,7 +179,7 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
         val close = { everything = false; pending = null }
         fun extractTo(item: ZipItem?, to: Path, show: (Path) -> Unit) {
             var out: Path? = null
-            m.run(after = { out?.let(show) }) {
+            m.run(after = { out?.let(show) }, outputs = { listOfNotNull(out) }) {
                 out = if (item == null) extract(zip.file, to, zip.password) { m.cancelled() }
                     else extractItem(zip.file, item, to, zip.password) { m.cancelled() }
             }

@@ -48,7 +48,6 @@ fun FolderPicker(m: BrowserModel, start: Path, label: String, canPick: (Path) ->
                     }
                 }
                 val entries = listed?.takeIf { it.first == dir }?.second
-                if (entries == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 key(dir) {
                     LazyColumn(Modifier.weight(1f)) {
                         items(entries.orEmpty(), key = { it.path.toString() }) { e ->
