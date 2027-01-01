@@ -1,6 +1,7 @@
 package app.duofiles.manager
 
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.webkit.MimeTypeMap
@@ -46,4 +47,14 @@ fun share(c: Context, files: List<Path>) = launch(c) {
     send.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
     send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     Intent.createChooser(send, "Compartir")
+}
+
+fun copyToClipboard(c: Context, paths: List<Path>) {
+    val result = runCatching {
+        val files = paths.filter { !it.toFile().isDirectory }
+        val clip = ClipData.newUri(c.contentResolver, files.first().name, uri(c, files.first()))
+        files.drop(1).forEach { clip.addItem(ClipData.Item(uri(c, it))) }
+        (c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+    }
+    Toast.makeText(c, if (result.isSuccess) "Copiado al portapapeles" else "No se pudo copiar al portapapeles", Toast.LENGTH_SHORT).show()
 }

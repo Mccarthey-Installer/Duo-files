@@ -45,6 +45,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var active by mutableStateOf(0)
     var busy by mutableStateOf(false)
     var operations by mutableStateOf(0)
+    /** Selección del buscador. Vive aquí para que celdas y botones lean siempre el valor actual. */
+    var picked by mutableStateOf(setOf<Path>())
     var message by mutableStateOf<String?>(null)
     var viewing by mutableStateOf<Path?>(null)
     /** Orden que se veía al abrir el visor; null = el de la carpeta. */
@@ -105,7 +107,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             indexing = false
         }
     }
-    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; openGroup = null; index = emptyList(); results = Results(); groupScroll.clear() }
+    fun closeSearch() { indexJob?.cancel(); searching = false; query = ""; filter = null; openGroup = null; picked = emptySet(); index = emptyList(); results = Results(); groupScroll.clear() }
 
     fun run(block: () -> Unit) {
         if (busy) return
