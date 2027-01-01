@@ -24,8 +24,8 @@ fun kindOf(path: Path): Kind? = when (path.ext) {
     else -> null
 }
 
-private fun mime(p: Path) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(p.ext) ?: "*/*"
-private fun uri(c: Context, p: Path) = FileProvider.getUriForFile(c, "app.duofiles.manager.files", p.toFile())
+fun mime(p: Path) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(p.ext) ?: "*/*"
+fun uri(c: Context, p: Path) = FileProvider.getUriForFile(c, "app.duofiles.manager.files", p.toFile())
 private fun launch(c: Context, i: () -> Intent): Boolean = try { c.startActivity(i()); true }
     catch (e: Exception) {
         val text = if (e.cause is TransactionTooLargeException)

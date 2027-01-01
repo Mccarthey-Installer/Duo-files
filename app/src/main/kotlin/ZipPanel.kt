@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
@@ -24,29 +25,35 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Un ZIP abierto en un panel. La clave vive solo aquí y se pierde al salir. */
-class ZipView(val file: Path, val password: String, val items: List<ZipItem>) {
+class ZipView(val file: Path, val password: String, val items: List<ZipItem>,
+    /** ZIP que contiene a este, si se abrió desde dentro de otro. */
+    val parent: ZipView? = null) {
     var inner by mutableStateOf("")
     val scroll = HashMap<String, LazyListState>()
     /** Archivo que se está abriendo. */
     var opening: Job? = null
 }
 
-class ZipPrompt(val panel: Panel, val file: Path)
+class ZipPrompt(val panel: Panel, val file: Path, val parent: ZipView? = null)
 
-private fun BrowserModel.enter(p: Panel, file: Path, password: String) {
+private fun BrowserModel.enter(p: Panel, file: Path, password: String, parent: ZipView?) {
     val from = p.dir
     viewModelScope.launch {
         withContext(Dispatchers.IO) { runCatching { listZip(file) } }
-            .onSuccess { if (p.dir == from) { p.selected = emptySet(); p.arrived = emptySet(); p.zip = ZipView(file, password, it) } }
+            .onSuccess {
+                if (p.dir == from && (parent == null || p.zip === parent)) {
+                    p.selected = emptySet(); p.arrived = emptySet(); p.zip = ZipView(file, password, it, parent)
+                }
+            }
             .onFailure { message = "No se pudo abrir el ZIP: ${it.message}" }
     }
 }
 
 /** Entra directamente; solo pide clave si el ZIP está cifrado. */
-fun BrowserModel.openZip(p: Panel, file: Path) {
+fun BrowserModel.openZip(p: Panel, file: Path, parent: ZipView? = null) {
     viewModelScope.launch {
         withContext(Dispatchers.IO) { runCatching { zipEncrypted(file) } }
-            .onSuccess { if (it) zipPrompt = ZipPrompt(p, file) else enter(p, file, "") }
+            .onSuccess { if (it) zipPrompt = ZipPrompt(p, file, parent) else enter(p, file, "", parent) }
             .onFailure { message = "No se pudo abrir el ZIP: ${it.message}" }
     }
 }
@@ -60,7 +67,7 @@ fun BrowserModel.closeZip(p: Panel) {
 
 fun BrowserModel.zipUp(p: Panel) {
     val zip = p.zip ?: return
-    if (zip.inner.isEmpty()) closeZip(p) else zip.inner = zip.inner.substringBeforeLast('/', "")
+    if (zip.inner.isEmpty()) { if (zip.parent != null) p.zip = zip.parent else closeZip(p) } else zip.inner = zip.inner.substringBeforeLast('/', "")
 }
 
 @Composable
@@ -86,7 +93,7 @@ fun ZipPasswordDialog(m: BrowserModel) {
                     val ok = withContext(Dispatchers.IO) { runCatching { zipPasswordWorks(prompt.file, key) }.getOrDefault(false) }
                     checking = false
                     if (m.zipPrompt !== prompt) return@launch
-                    if (ok) { close(); m.enter(prompt.panel, prompt.file, key) } else wrong = true
+                    if (ok) { close(); m.enter(prompt.panel, prompt.file, key, prompt.parent) } else wrong = true
                 }
             }, enabled = password.isNotEmpty() && !checking) { Text("Entrar") }
         })
@@ -96,13 +103,13 @@ fun ZipPasswordDialog(m: BrowserModel) {
 @Composable
 fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modifier: Modifier, activate: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val children = remember(zip, zip.inner) { zipChildren(zip.items, zip.inner) }
     var pending by remember(zip) { mutableStateOf<ZipItem?>(null) }
     val other = m.panels[1 - m.panels.indexOf(panel)].dir
 
     // Abrir no es una operación: sin barra de progreso ni escaneo de descargas.
     fun view(item: ZipItem) {
-        val ext = item.name.substringAfterLast('.', "").lowercase()
         // Solo se abre lo último que se tocó.
         zip.opening?.cancel()
         zip.opening = m.viewModelScope.launch {
@@ -110,16 +117,12 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val folder = File(m.zipCache, UUID.randomUUID().toString()).apply { mkdirs() }
-                    val file = extractItem(zip.file, item, folder.toPath(), zip.password) { !job.isActive }
-                    file to (kindOf(file) != null || (ext != "apk" && looksLikeText(file)))
+                    extractItem(zip.file, item, folder.toPath(), zip.password) { !job.isActive }
                 }
             }
             // Si mientras tanto se salió de esa carpeta o se abrió otra cosa, no se interrumpe.
             if (panel.zip !== zip || zip.inner != item.parent || m.viewing != null || m.searching) return@launch
-            result.onSuccess { (file, viewable) ->
-                if (viewable) m.viewing = file
-                else m.message = "Para abrir este archivo, mantenelo presionado y extraelo."
-            }.onFailure { m.message = it.message ?: it.toString() }
+            result.onSuccess { file -> m.openFile(context, file) { m.openZip(panel, file, zip) } }.onFailure { m.message = it.message ?: it.toString() }
         }
     }
 

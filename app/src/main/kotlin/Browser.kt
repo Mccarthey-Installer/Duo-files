@@ -57,6 +57,10 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     /** Selección del buscador. Vive aquí para que celdas y botones lean siempre el valor actual. */
     var picked by mutableStateOf(setOf<Path>())
     var message by mutableStateOf<String?>(null)
+    /** Avance de un borrado en curso; null si no hay ninguno. */
+    var deleting by mutableStateOf<String?>(null)
+    /** Solo existe si quedó algo sin eliminar. */
+    var deleteReport by mutableStateOf<DeleteReport?>(null)
     var viewing by mutableStateOf<Path?>(null)
     /** Orden que se veía al abrir el visor; null = el de la carpeta. */
     var viewingOrder: List<Path>? = null
@@ -112,7 +116,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) { runCatching { ops.list(dir) } }
             if (dir != p.dir) return@launch
             p.entries = result.getOrDefault(emptyList()); p.loaded = dir
-            p.selected = p.selected.filter { s -> p.entries.any { it.path == s } }.toSet()
+            val paths = p.entries.mapTo(HashSet()) { it.path }
+            p.selected = p.selected.filter { it in paths }.toSet()
             // Se olvidan las marcas de lo que ya no está (borrado o renombrado).
             val present = p.entries.map { it.path.name }.toSet()
             p.arrived = p.arrived - marked.filterNot { it in present }.toSet()
@@ -208,12 +213,33 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun cancel() = cancel.set(true)
+
+    /** Primero borra y comprueba; la lista se actualiza después, con lo que de verdad quedó. */
+    fun delete(items: List<Path>) {
+        if (busy) { message = "Hay otra operación en curso. No se eliminó nada: esperá a que termine."; return }
+        busy = true; cancel.set(false); deleting = "Eliminando 0 de ${items.size}…"
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ops.deleteAll(items) { deleting = "Eliminando $it de ${items.size}…" } }
+            }
+            result.onSuccess { report ->
+                // Avisa a Android para que otras aplicaciones no sigan listando lo borrado.
+                report.removed.chunked(500).forEach { group ->
+                    android.media.MediaScannerConnection.scanFile(getApplication<Application>(),
+                        group.map { it.toString() }.toTypedArray(), null, null)
+                }
+                if (report.pending.isNotEmpty()) deleteReport = report
+            }.onFailure { message = "No se pudo completar la eliminación: ${it.message}" }
+            deleting = null; busy = false; operations++; FolderSizes.invalidate(); refresh(); recordDownloads()
+        }
+    }
 }
 
 @Composable
 fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     val m: BrowserModel = viewModel()
     var single by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val viewing = m.viewing
     // Al volver a la app se releen las carpetas (ya no hay botón de actualizar).
     val focused = LocalWindowInfo.current.isWindowFocused
@@ -233,10 +259,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         if (p.selected.isNotEmpty()) p.selected = emptySet() else m.back(p)
     }
     Column(Modifier.fillMaxSize()) {
-        if (m.busy) Row {
-            LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
-            TextButton({ m.cancel() }) { Text("Cancelar") }
-        }
+        if (m.busy) BusyRow(m)
         Row(Modifier.weight(1f)) {
             m.panels.forEachIndexed { i, panel ->
                 val zip = panel.zip
@@ -250,9 +273,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         if (panel.selected.isNotEmpty()) panel.selected = panel.selected.toggle(e.path)
                         else if (e.isDirectory) m.open(panel, e.path)
                         else if (isBackupName(e.path.name)) m.action = Action(Op.MENU, listOf(e.path), panel.dir, m.panels[1 - i].dir)
-                        else if (e.path.ext == "zip") m.openZip(panel, e.path)
-                        else if (kindOf(e.path) != null || (e.path.ext != "apk" && looksLikeText(e.path))) m.viewing = e.path
-                        else m.action = Action(Op.OPEN_WITH, listOf(e.path), panel.dir, panel.dir)
+                        else m.openFile(context, e.path) { m.openZip(panel, e.path) }
                     },
                     hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path); if (!m.busy) m.action = m.actionFor(Op.MENU) })
             }
@@ -274,6 +295,15 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     Actions(m)
     ZipPasswordDialog(m)
     ApkDialog(m)
+}
+
+/** Al eliminar solo se muestra el avance, sin animaciones. */
+@Composable
+fun BusyRow(m: BrowserModel) = Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    val deleting = m.deleting
+    if (deleting != null) Text(deleting, Modifier.weight(1f).padding(16.dp))
+    else LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
+    TextButton({ m.cancel() }) { Text("Cancelar") }
 }
 
 @Composable

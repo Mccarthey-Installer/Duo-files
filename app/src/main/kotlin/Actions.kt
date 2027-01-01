@@ -4,6 +4,9 @@ package app.duofiles.manager
 import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -43,11 +46,30 @@ private fun defaultZipName(items: List<Path>): String {
 /** La ruta real de cada elemento, numerada: pueden venir de carpetas distintas. */
 private fun pathList(items: List<Path>) = items.withIndex().joinToString("\n\n") { "${it.index + 1}. ${it.value}" }
 
+/** Qué quedó sin eliminar y por qué. */
+@Composable
+private fun DeleteResult(m: BrowserModel, report: DeleteReport) {
+    val close = { m.deleteReport = null }
+    AlertDialog(onDismissRequest = close,
+        title = { Text("Quedaron ${report.pending.size} de ${report.total} sin eliminar") },
+        text = {
+            SelectionContainer {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    item { Text("Se eliminaron por completo ${report.total - report.pending.size}. Esto sigue en el teléfono:") }
+                    items(report.failures) { Text("${it.path}\n→ ${it.reason}", Modifier.padding(top = 12.dp)) }
+                }
+            }
+        },
+        dismissButton = { TextButton({ close(); m.delete(report.pending) }, enabled = !m.busy) { Text("Reintentar") } },
+        confirmButton = { TextButton(close) { Text("Cerrar") } })
+}
+
 @Composable
 fun Actions(m: BrowserModel) {
     val context = LocalContext.current
     m.message?.let { AlertDialog(onDismissRequest = { m.message = null }, text = { Text(it) },
         confirmButton = { TextButton({ m.message = null }) { Text("Cerrar") } }) }
+    m.deleteReport?.let { DeleteResult(m, it) }
     val a = m.action ?: return
     val close = { m.action = null }
     fun done() { m.panels[m.active].selected = emptySet(); close() }
@@ -76,9 +98,7 @@ fun Actions(m: BrowserModel) {
                             val it = one!!
                             m.opened(m.panels[m.active], it.name)
                             if (Files.isDirectory(it)) { done(); m.open(m.panels[m.active], it) }
-                            else if (it.ext == "zip") { done(); m.openZip(m.panels[m.active], it) }
-                            else if (kindOf(it) != null || (it.ext != "apk" && looksLikeText(it))) { done(); m.viewing = it }
-                            else { openWith(context, it); done() }
+                            else { done(); m.openFile(context, it) { m.openZip(m.panels[m.active], it) } }
                         }
                         // Con varios, primero se muestran todos; la selección se conserva si se vuelve atrás.
                         MenuItem.SHARE -> if (one != null) { share(context, a.items); done() } else { m.sharing = a.items; close() }
@@ -188,9 +208,16 @@ fun Actions(m: BrowserModel) {
                 },
                 confirmButton = {})
         }
-        Op.DELETE -> dialog("¿Eliminar ${a.items.size} elemento(s)?", "Eliminar", true, onOk = {
-            done(); m.run { a.items.forEach { m.ops.delete(it) } }
-        }) { Text("No se puede deshacer.\n\n" + pathList(a.items)) }
+        // Lista perezosa: un solo texto con miles de rutas no cabe en pantalla y puede cerrar la app.
+        Op.DELETE -> AlertDialog(onDismissRequest = close, title = { Text("¿Eliminar ${a.items.size} elemento(s)?") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    item { Text("No se puede deshacer.") }
+                    itemsIndexed(a.items) { i, path -> Text("${i + 1}. $path", Modifier.padding(top = 12.dp)) }
+                }
+            },
+            dismissButton = { TextButton(close) { Text("Cancelar") } },
+            confirmButton = { TextButton({ done(); m.delete(a.items) }) { Text("Eliminar") } })
         Op.ZIP -> {
             var name by remember { mutableStateOf(defaultZipName(a.items)) }
             var protect by remember { mutableStateOf(false) }

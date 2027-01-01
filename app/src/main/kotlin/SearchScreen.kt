@@ -142,10 +142,7 @@ fun SearchScreen(m: BrowserModel) {
             m.viewingOrder = (opened()?.files ?: m.results.files).map { it.path }
             m.viewing = e.path
         }
-        else if (e.path.ext == "apk") openWith(context, e.path)
-        else if (e.path.ext == "zip") { m.closeSearch(); m.open(panel, e.path.parent); m.openZip(panel, e.path) }
-        else if (looksLikeText(e.path)) m.viewing = e.path
-        else openWith(context, e.path)
+        else m.openFile(context, e.path) { m.closeSearch(); m.open(panel, e.path.parent); m.openZip(panel, e.path) }
     }
 
     /** Un resultado con la vista elegida. */
@@ -262,10 +259,7 @@ fun SearchScreen(m: BrowserModel) {
             // Misma altura que la barra de selección: la lista no salta al marcar la primera casilla.
             (if (m.recents) Modifier.heightIn(min = 48.dp).wrapContentHeight() else Modifier).padding(horizontal = 12.dp),
             style = MaterialTheme.typography.labelMedium)
-        if (m.busy) Row(verticalAlignment = Alignment.CenterVertically) {
-            LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
-            TextButton({ m.cancel() }) { Text("Cancelar") }
-        }
+        if (m.busy) BusyRow(m)
         // Cada lista conserva su posición: al volver de una carpeta o del visor queda donde estaba.
         if (m.recents && m.showGone) GoneList(m.gone, Modifier.weight(1f)) { m.forgetGone() }
         else key(scroll) {

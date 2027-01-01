@@ -81,7 +81,7 @@ fun BrowserModel.showIncoming(file: Path) {
 
 /** Va directo al instalador del sistema: así no vuelve a ofrecer Dúo Files. */
 @Suppress("DEPRECATION")
-private fun install(c: Context, apk: Path): Result<Unit> = runCatching {
+fun install(c: Context, apk: Path): Result<Unit> = runCatching {
     val uri = FileProvider.getUriForFile(c, "app.duofiles.manager.files", apk.toFile())
     c.startActivity(Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
 }

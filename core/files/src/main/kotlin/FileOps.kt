@@ -35,16 +35,11 @@ class FileOps(
         return Files.move(source, target)
     }
 
+    /** Borra un elemento con su contenido. Falla si queda cualquier resto. */
     fun delete(path: Path) {
-        Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
-            override fun visitFile(f: Path, a: BasicFileAttributes): FileVisitResult {
-                check(); Files.delete(f); return FileVisitResult.CONTINUE
-            }
-            override fun postVisitDirectory(d: Path, e: IOException?): FileVisitResult {
-                if (e != null) throw e
-                Files.delete(d); return FileVisitResult.CONTINUE
-            }
-        })
+        val report = deleteAll(listOf(path))
+        if (report.cancelled) throw Cancelled()
+        report.failures.firstOrNull()?.let { throw IOException("${it.path}: ${it.reason}") }
     }
 
     /** Devuelve el destino, o null si se omitió. */
@@ -137,5 +132,5 @@ class FileOps(
         return parent.resolve(name)
     }
     private fun exists(p: Path) = Files.exists(p, LinkOption.NOFOLLOW_LINKS)
-    private fun check() { if (cancelled()) throw Cancelled() }
+    internal fun check() { if (cancelled()) throw Cancelled() }
 }
