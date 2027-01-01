@@ -65,6 +65,57 @@
         <data android:mimeType="audio/wav"/>
         <data android:mimeType="audio/x-wav"/>
       </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:scheme="content"/>
+        <data android:scheme="file"/>
+        <data android:mimeType="application/zip"/>
+        <data android:mimeType="application/x-zip"/>
+        <data android:mimeType="application/x-zip-compressed"/>
+        <data android:mimeType="multipart/x-zip"/>
+      </intent-filter>
+      <!-- .bak y .zip sin tipo conocido: se reconocen por el nombre. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:scheme="content"/>
+        <data android:scheme="file"/>
+        <data android:host="*"/>
+        <data android:mimeType="*/*"/>
+        <data android:pathPattern=".*\\.bak"/>
+        <data android:pathPattern=".*\\..*\\.bak"/>
+        <data android:pathPattern=".*\\..*\\..*\\.bak"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\.bak"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.bak"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.bak"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.bak"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\..*\\.bak"/>
+        <data android:pathPattern=".*\\.BAK"/>
+        <data android:pathPattern=".*\\..*\\.BAK"/>
+        <data android:pathPattern=".*\\..*\\..*\\.BAK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\.BAK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.BAK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.BAK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.BAK"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\..*\\.BAK"/>
+        <data android:pathPattern=".*\\.zip"/>
+        <data android:pathPattern=".*\\..*\\.zip"/>
+        <data android:pathPattern=".*\\..*\\..*\\.zip"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\.zip"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.zip"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.zip"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.zip"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\..*\\.zip"/>
+        <data android:pathPattern=".*\\.ZIP"/>
+        <data android:pathPattern=".*\\..*\\.ZIP"/>
+        <data android:pathPattern=".*\\..*\\..*\\.ZIP"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\.ZIP"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.ZIP"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.ZIP"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.ZIP"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\..*\\.ZIP"/>
+      </intent-filter>
     </activity>
     <provider android:name="androidx.core.content.FileProvider" android:authorities="app.duofiles.manager.files"
         android:exported="false" android:grantUriPermissions="true">

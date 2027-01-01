@@ -220,6 +220,9 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     if (viewing != null) { val temporary = viewing.startsWith(m.zipCache.toPath())
         Viewer(viewing, dark, order = m.viewingOrder, exportTo = if (temporary) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath() else null,
             deleted = { gone -> m.removed(gone) }) { m.viewing = null; m.viewingOrder = null; FolderSizes.invalidate(); m.refresh() }; return }
+    // Va después del visor para no cerrar un editor con cambios sin guardar.
+    val incoming = Incoming.file
+    LaunchedEffect(incoming) { if (incoming != null) { Incoming.file = null; m.showIncoming(incoming) } }
     if (m.searching) { SearchScreen(m); return }
     val sharing = m.sharing
     if (sharing != null) { ShareScreen(m, sharing); return }

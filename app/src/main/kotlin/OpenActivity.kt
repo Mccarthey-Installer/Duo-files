@@ -42,11 +42,32 @@ class OpenActivity : ComponentActivity() {
         return file.toPath()
     }
 
+    /** ZIP y .bak se abren en la app principal, donde se puede extraer y restaurar. */
+    @Composable
+    private fun HandOff(source: External) {
+        var error by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(Unit) {
+            withContext(Dispatchers.IO) { runCatching { locate(this@OpenActivity, intent.data!!, source) } }
+                .onSuccess {
+                    Incoming.file = it
+                    startActivity(Intent(this@OpenActivity, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    finish()
+                }.onFailure { error = it.message }
+        }
+        Text(error?.let { "No se pudo abrir: $it" } ?: "Abriendo…", Modifier.padding(24.dp))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath()
+        val source = external(this, intent)
         setContent {
             DuoTheme(isSystemInDarkTheme()) {
+                if (source != null) {
+                    HandOff(source)
+                    return@DuoTheme
+                }
                 val result by produceState<Result<Path>?>(null) {
                     value = withContext(Dispatchers.IO) { runCatching { import(incoming()!!) } }
                 }
