@@ -334,6 +334,8 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         Row(Modifier.weight(1f)) {
             m.panels.forEachIndexed { i, panel ->
                 val zip = panel.zip
+                // Una sola línea entre los dos paneles; el activo se distingue por su encabezado.
+                if (!single && i > 0) VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
                 if (!single || i == m.active) if (zip != null) ZipPanel(m, panel, zip, i == m.active, Modifier.weight(1f)) { m.active = i }
                 else PanelView(panel, i == m.active, single, Modifier.weight(1f),
                     up = { m.active = i; if (panel.dir != m.root) m.open(panel, panel.dir.parent) },
@@ -408,7 +410,7 @@ private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: 
     val folders = panel.entries.count { it.isDirectory }
     val files = panel.entries.size - folders
     val audio = panel.entries.count { !it.isDirectory && it.path.ext in audioExtensions }
-    Column(modifier.fillMaxHeight().padding(2.dp).border(1.dp, if (active) colors.primary else colors.outlineVariant)) {
+    Column(modifier.fillMaxHeight()) {
         Row(Modifier.fillMaxWidth().background(if (active) colors.primaryContainer else colors.surfaceVariant)) {
             Text("‹", Modifier.clickable(onClick = back).padding(12.dp), style = MaterialTheme.typography.titleLarge)
             Text("↑ ${panel.dir}", Modifier.weight(1f).clickable(onClick = up).padding(8.dp),
