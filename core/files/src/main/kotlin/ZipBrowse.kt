@@ -94,3 +94,19 @@ fun extractItem(zip: Path, item: ZipItem, destDir: Path, password: String = "", 
         throw IOException(if (e.type == ZipException.Type.WRONG_PASSWORD) "Clave incorrecta" else "No se pudo extraer: ${e.message}")
     } finally { FileOps().delete(work) }
 }
+
+/** Quita archivos o carpetas del ZIP; el anterior queda como .bak. */
+fun removeZipEntries(zip: Path, paths: List<String>) {
+    val temp = Files.createTempFile(zip.parent, ".duo-", ".tmp")
+    try {
+        Files.copy(zip, temp, StandardCopyOption.REPLACE_EXISTING)
+        ZipFile(temp.toFile()).use { file ->
+            val names = file.fileHeaders.map { it.fileName }.filter { name ->
+                val path = name.split('/').filter { it.isNotEmpty() }.joinToString("/")
+                paths.any { path == it || path.startsWith("$it/") }
+            }
+            file.removeFiles(names)
+        }
+        publishKeepingBackup(temp, zip)
+    } finally { Files.deleteIfExists(temp) }
+}

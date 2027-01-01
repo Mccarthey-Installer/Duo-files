@@ -357,7 +357,9 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
 
     val p = m.panels[m.active]
     BackHandler(p.zip != null || p.selected.isNotEmpty() || p.history.isNotEmpty() || p.dir != m.root) {
-        if (p.selected.isNotEmpty()) p.selected = emptySet() else m.back(p)
+        val marked = p.zip?.takeIf { it.selected.isNotEmpty() }
+        if (marked != null) marked.selected = emptySet()
+        else if (p.selected.isNotEmpty()) p.selected = emptySet() else m.back(p)
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.weight(1f)) {
@@ -381,7 +383,9 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                     onToggle = { e -> m.active = i; panel.selected = panel.selected.toggle(e.path) })
             }
         }
-        if (p.selected.isEmpty())
+        val marked = p.zip?.takeIf { it.selected.isNotEmpty() }
+        if (marked != null) ZipSelectionBar(m, p, marked)
+        else if (p.selected.isEmpty())
             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 TextButton({ m.focusSearch = true; m.search(m.root) }) { Text("🔍 Buscar") }
                 ToolbarIcon(R.drawable.ic_add, "Crear", p.zip == null) { if (m.free()) m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir) }

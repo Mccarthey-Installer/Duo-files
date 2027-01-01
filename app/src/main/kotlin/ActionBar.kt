@@ -18,15 +18,8 @@ private val onBar = setOf(MenuItem.SHARE, MenuItem.DELETE, MenuItem.MOVE, MenuIt
 fun ActionBar(m: BrowserModel, selection: () -> List<Path>, act: (Op) -> Unit, send: () -> Unit) {
     var more by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    Surface(Modifier.fillMaxWidth().padding(8.dp), RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-        Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            BarAction(R.drawable.ic_move, "Mover") { act(Op.MOVE) }
-            BarAction(R.drawable.ic_copy, "Copiar") { act(Op.COPY) }
-            BarAction(R.drawable.ic_share, "Compartir") { send() }
-            BarAction(R.drawable.ic_delete, "Eliminar") { act(Op.DELETE) }
-            Box {
-                BarAction(R.drawable.ic_more, "Más") { more = true }
-                DropdownMenu(more, { more = false }) {
+    Franja(move = { act(Op.MOVE) }, copy = { act(Op.COPY) }, share = send, delete = { act(Op.DELETE) },
+        open = more, setOpen = { more = it }) {
                     val items = selection()
                     val one = items.singleOrNull()
                     val targets = items.map {
@@ -58,7 +51,22 @@ fun ActionBar(m: BrowserModel, selection: () -> List<Path>, act: (Op) -> Unit, s
                         DropdownMenuItem(text = { Text(item.label) }, onClick = { more = false; choose(item) })
                     }
                     DropdownMenuItem(text = { Text("Copiar al portapapeles") }, onClick = { more = false; copyToClipboard(context, items) })
-                }
+    }
+}
+
+/** El dibujo de la franja; cada lugar decide qué hace cada botón. */
+@Composable
+fun Franja(move: () -> Unit, copy: () -> Unit, share: () -> Unit, delete: () -> Unit,
+           open: Boolean, setOpen: (Boolean) -> Unit, menu: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth().padding(8.dp), RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            BarAction(R.drawable.ic_move, "Mover", move)
+            BarAction(R.drawable.ic_copy, "Copiar", copy)
+            BarAction(R.drawable.ic_share, "Compartir", share)
+            BarAction(R.drawable.ic_delete, "Eliminar", delete)
+            Box {
+                BarAction(R.drawable.ic_more, "Más") { setOpen(true) }
+                DropdownMenu(open, { setOpen(false) }, content = menu)
             }
         }
     }

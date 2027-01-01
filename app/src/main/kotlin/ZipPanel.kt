@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package app.duofiles.manager
 
+import android.content.Context
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +30,7 @@ class ZipView(val file: Path, val password: String, val items: List<ZipItem>,
     /** ZIP que contiene a este, si se abrió desde dentro de otro. */
     val parent: ZipView? = null) {
     var inner by mutableStateOf("")
+    var selected by mutableStateOf(setOf<String>())
     val scroll = HashMap<String, LazyListState>()
     /** Archivo que se está abriendo. */
     var opening: Job? = null
@@ -73,6 +75,7 @@ fun BrowserModel.closeZip(p: Panel) {
 
 fun BrowserModel.zipUp(p: Panel) {
     val zip = p.zip ?: return
+    zip.selected = emptySet()
     if (zip.inner.isEmpty()) { if (zip.parent != null) p.zip = zip.parent else closeZip(p) } else zip.inner = zip.inner.substringBeforeLast('/', "")
 }
 
@@ -105,37 +108,36 @@ fun ZipPasswordDialog(m: BrowserModel) {
         })
 }
 
-/** Contenido del ZIP: tocar abre; mantener presionado extrae ese elemento. */
+// Abrir no es una operación: sin barra de progreso ni escaneo de descargas.
+fun BrowserModel.viewZipItem(context: Context, panel: Panel, zip: ZipView, item: ZipItem) {
+    // Solo se abre lo último que se tocó.
+    zip.opening?.cancel()
+    zip.opening = viewModelScope.launch {
+        val job = coroutineContext[Job]!!
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val folder = File(zipCache, UUID.randomUUID().toString()).apply { mkdirs() }
+                extractItem(zip.file, item, folder.toPath(), zip.password) { !job.isActive }
+            }
+        }
+        // Si mientras tanto se salió de esa carpeta o se abrió otra cosa, no se interrumpe.
+        if (panel.zip !== zip || zip.inner != item.parent || viewing != null || searching) return@launch
+        result.onSuccess { file ->
+            if (!item.isDirectory) {
+                zipOrigins[file] = ZipEditOrigin(zip.file, item.path, zip.password)
+            }
+            openFile(context, file) { openZip(panel, file, zip) }
+        }.onFailure { message = it.message ?: it.toString() }
+    }
+}
+
+/** Contenido del ZIP: tocar abre; mantener presionado marca. */
 @Composable
 fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modifier: Modifier, activate: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val children = remember(zip, zip.inner) { zipChildren(zip.items, zip.inner) }
-    var pending by remember(zip) { mutableStateOf<ZipItem?>(null) }
     var everything by remember(zip) { mutableStateOf(false) }
-
-    // Abrir no es una operación: sin barra de progreso ni escaneo de descargas.
-    fun view(item: ZipItem) {
-        // Solo se abre lo último que se tocó.
-        zip.opening?.cancel()
-        zip.opening = m.viewModelScope.launch {
-            val job = coroutineContext[Job]!!
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val folder = File(m.zipCache, UUID.randomUUID().toString()).apply { mkdirs() }
-                    extractItem(zip.file, item, folder.toPath(), zip.password) { !job.isActive }
-                }
-            }
-            // Si mientras tanto se salió de esa carpeta o se abrió otra cosa, no se interrumpe.
-            if (panel.zip !== zip || zip.inner != item.parent || m.viewing != null || m.searching) return@launch
-            result.onSuccess { file ->
-                if (!item.isDirectory) {
-                    m.zipOrigins[file] = ZipEditOrigin(zip.file, item.path, zip.password)
-                }
-                m.openFile(context, file) { m.openZip(panel, file, zip) }
-            }.onFailure { m.message = it.message ?: it.toString() }
-        }
-    }
 
     val folders = children.count { it.isDirectory }
     val files = children.size - folders
@@ -156,9 +158,14 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
         TextButton({ activate(); if (m.free()) everything = true }) { Text(if (m.single) "Extraer todo…" else "Extraer todo al otro panel") }
         LazyColumn(state = zip.scroll.getOrPut(zip.inner) { LazyListState() }) {
             items(children, key = { it.path }) { item ->
-                Row(Modifier.fillMaxWidth().combinedClickable(
-                    onClick = { activate(); if (item.isDirectory) zip.inner = item.path else view(item) },
-                    onLongClick = { activate(); pending = item },
+                val picked = item.path in zip.selected
+                Row(Modifier.fillMaxWidth().background(if (picked) colors.secondaryContainer else colors.surface).combinedClickable(
+                    onClick = {
+                        activate()
+                        if (zip.selected.isNotEmpty()) zip.selected = if (picked) zip.selected.minus(item.path) else zip.selected.plus(item.path)
+                        else if (item.isDirectory) zip.inner = item.path else m.viewZipItem(context, panel, zip, item)
+                    },
+                    onLongClick = { activate(); zip.selected = zip.selected.plus(item.path) },
                 ).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Entrada solo para elegir el icono: el archivo no existe en disco.
                     val symbol = icon(Entry(zip.file.resolve(item.name), item.isDirectory, item.size, item.modified))
@@ -171,30 +178,28 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
                         Text(item.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
                         Text(detailLine(item.modified, item.size), style = MaterialTheme.typography.labelSmall)
                     }
+                    if (m.single && zip.selected.isNotEmpty()) SelectCircle(picked)
                 }
             }
         }
     }
-    if (everything || pending != null) {
-        val close = { everything = false; pending = null }
-        fun extractTo(item: ZipItem?, to: Path, show: (Path) -> Unit) {
+    if (everything) {
+        val close = { everything = false }
+        fun extractTo(to: Path, show: (Path) -> Unit) {
             var out: Path? = null
             m.run(after = { out?.let(show) }, outputs = { listOfNotNull(out) }) {
-                out = if (item == null) extract(zip.file, to, zip.password) { m.cancelled() }
-                    else extractItem(zip.file, item, to, zip.password) { m.cancelled() }
+                out = extract(zip.file, to, zip.password) { m.cancelled() }
             }
         }
         if (m.single) FolderPicker(m, panel.dir, "Extraer aquí", { true }, close) { to ->
-            val item = pending
             close()
-            extractTo(item, to) { m.reveal(it.parent, listOf(it.name)) }
+            extractTo(to) { m.reveal(it.parent, listOf(it.name)) }
         }
         // Con dos paneles va directo a la carpeta del otro.
-        else LaunchedEffect(everything, pending) {
-            val item = pending
+        else LaunchedEffect(Unit) {
             close()
             val receiver = m.panels[1 - m.panels.indexOf(panel)]
-            m.otherPanelFolder()?.let { to -> extractTo(item, to) { m.showArrived(receiver, it.parent, listOf(it.name)) } }
+            m.otherPanelFolder()?.let { to -> extractTo(to) { m.showArrived(receiver, it.parent, listOf(it.name)) } }
         }
     }
 }
