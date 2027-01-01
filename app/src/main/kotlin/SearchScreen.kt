@@ -3,7 +3,6 @@ package app.duofiles.manager
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -80,13 +79,20 @@ fun SearchScreen(m: BrowserModel) {
     fun grouped() = activeFilter(m.query, m.filter).let { it != null && it != SearchFilter.FOLDERS }
     fun opened(): FolderGroup? = if (grouped()) m.results.groups.firstOrNull { it.dir == m.group } else null
     // Solo lo que está a la vista: «Todo» no debe marcar archivos de otras carpetas.
-    fun all(): List<Path> = (if (grouped()) opened()?.files.orEmpty() else m.results.folders + m.results.files).map { it.path }
+    // En la lista de carpetas agrupadas, «Todo» abarca los archivos de todas ellas.
+    fun all(): List<Path> = (if (grouped()) opened()?.files ?: m.results.groups.flatMap { it.files }
+        else m.results.folders + m.results.files).map { it.path }
     fun folderName(dir: Path) = if (dir == m.root) "Almacenamiento interno" else dir.name
     fun back() {
         if (opened() != null) { m.group = null; m.picked = emptySet() } else m.closeSearch()
     }
     fun chosen(): List<Path> = m.picked.let { marked -> all().filter { it in marked } }
     fun toggle(path: Path) { m.picked = m.picked.toggle(path) }
+    // Marcar una carpeta agrupada marca sus archivos de esta categoría, no la carpeta del teléfono.
+    fun toggleGroup(g: FolderGroup) {
+        val paths = g.files.map { it.path }.toSet()
+        m.picked = if (m.picked.containsAll(paths)) m.picked.subtract(paths) else m.picked.union(paths)
+    }
     fun act(op: Op) {
         val items = chosen()
         if (items.isNotEmpty() && !m.busy) m.action = Action(op, items, items.first().parent, m.panels[1 - m.active].dir)
@@ -163,15 +169,22 @@ fun SearchScreen(m: BrowserModel) {
     /** Una carpeta de la categoría: portada con su archivo más reciente, nombre y cantidad. */
     @Composable
     fun album(g: FolderGroup) {
-        val touch = Modifier.fillMaxWidth().clickable { m.groupState = LazyGridState(); m.group = g.dir }
+        val mark = if (m.picked.isNotEmpty()) g.files.all { it.path in m.picked } else null
+        val touch = Modifier.fillMaxWidth().combinedClickable(
+            onClick = { if (m.picked.isNotEmpty()) toggleGroup(g) else { m.groupState = LazyGridState(); m.group = g.dir } },
+            onLongClick = { toggleGroup(g) })
         val (mode, large) = view()
         val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
         val title = "${folderName(g.dir)} (${g.files.size})"
         if (mode == ViewMode.GRID) Column(touch, horizontalAlignment = Alignment.CenterHorizontally) {
-            Thumbnail(g.files.first(), Modifier.fillMaxWidth().aspectRatio(1f), side)
+            Box {
+                Thumbnail(g.files.first(), Modifier.fillMaxWidth().aspectRatio(1f), side)
+                if (mark != null) SelectCircle(mark)
+            }
             Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall)
         } else Row(touch.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (mark != null) SelectCircle(mark)
             Thumbnail(g.files.first(), Modifier.size(if (large) 80.dp else 44.dp), side)
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 Text(title)
@@ -210,7 +223,8 @@ fun SearchScreen(m: BrowserModel) {
         }
         if (selecting) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton({ val every = all().toSet(); m.picked = if (m.picked.containsAll(every)) emptySet() else every }) { Text("Todo") }
-            Text("Se seleccionó ${m.picked.size}", Modifier.weight(1f))
+            Text("Se seleccionó ${m.picked.size}" + if (!albums) "" else
+                " · carpetas: ${results.groups.count { g -> g.files.any { it.path in m.picked } }}", Modifier.weight(1f))
             TextButton({ m.picked = emptySet() }) { Text("Cancelar") }
         } else
         Text((if (m.indexing) "Buscando… " else "") + if (m.query.isEmpty() && m.filter == null) "${m.index.size} elementos"
