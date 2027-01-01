@@ -55,6 +55,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
     /** Un solo panel: solo entonces se elige el destino en el explorador. */
     var single by mutableStateOf(false)
+    /** El buscador, sus categorías y «Reciente» se comportan como un solo panel. */
+    val onePanel get() = single || searching
     /** Copiar y mover no muestran barra de progreso. */
     var transferring = false
     var operations by mutableStateOf(0)
@@ -249,11 +251,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
                 message = "Una carpeta no se puede ${if (move) "mover" else "copiar"} dentro de sí misma."
             else -> {
                 source.selected = emptySet()
-                transfer(items, to, move) { names ->
-                    // Desde el buscador se sale para mostrar el panel que recibió.
-                    if (searching) { active = panels.indexOf(receiver); reveal(to, names) }
-                    else showArrived(receiver, to, names)
-                }
+                transfer(items, to, move) { names -> showArrived(receiver, to, names) }
             }
         }
     }

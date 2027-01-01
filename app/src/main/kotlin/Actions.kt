@@ -92,8 +92,8 @@ fun Actions(m: BrowserModel) {
         Op.OPEN_WITH -> { LaunchedEffect(a) { openWith(context, a.items[0]); close() } }
         Op.COPY, Op.MOVE -> {
             val move = a.op == Op.MOVE
-            // Con dos paneles no se pregunta nada: va al otro panel.
-            if (!m.single) LaunchedEffect(a) { m.action = null; m.sendToOtherPanel(a.items, move) }
+            // En los paneles dobles va directo al otro; el buscador siempre deja elegir el destino.
+            if (!m.onePanel) LaunchedEffect(a) { m.action = null; m.sendToOtherPanel(a.items, move) }
             else FolderPicker(m, a.dir, if (move) "Mover aquí" else "Copiar aquí", canPick = { to ->
                 a.items.none { Files.isDirectory(it) && to.startsWith(it) } && !(move && a.items.all { it.parent == to })
             }, close) { to ->
@@ -180,7 +180,7 @@ fun Actions(m: BrowserModel) {
                 else Text("Archivo de salida: $full", style = small)
                 TextButton({
                     // Doble panel: «cambiar» alterna con la carpeta del otro panel.
-                    if (m.single) { picking = true } else { folder = if (folder == a.dir) m.otherPanelFolder() ?: a.dir else a.dir; replace = false }
+                    if (m.onePanel) { picking = true } else { folder = if (folder == a.dir) m.otherPanelFolder() ?: a.dir else a.dir; replace = false }
                 }) { Text("Guardar en: $folder (cambiar)") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(protect, { protect = it; password = ""; confirmation = "" }, enabled = withFiles == true,
@@ -217,7 +217,7 @@ fun Actions(m: BrowserModel) {
             }) {
                 if (locked == true) PasswordField(password, { password = it }, "Contraseña")
                 TextButton({
-                    if (m.single) { picking = true } else { folder = if (folder == a.dir) m.otherPanelFolder() ?: a.dir else a.dir }
+                    if (m.onePanel) { picking = true } else { folder = if (folder == a.dir) m.otherPanelFolder() ?: a.dir else a.dir }
                 }) { Text("Extraer en: $folder (cambiar)") }
                 Text(pathList(a.items), style = MaterialTheme.typography.bodySmall)
             }
