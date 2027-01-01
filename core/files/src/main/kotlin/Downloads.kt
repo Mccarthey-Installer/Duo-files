@@ -54,7 +54,7 @@ class DownloadLog(private val store: Path, private val roots: List<Path>) {
             if (!there && d.state == 'I') items.remove(d.path)
             else if (!there) items[d.path] = d.copy(state = 'G')
             else if (d.state != 'I') items[d.path] = d.copy(state = 'D', size = Files.size(d.path),
-                added = if (d.state == 'G') date(d.path) ?: Files.getLastModifiedTime(d.path).toMillis() else d.added)
+                added = if (d.state == 'G') date(d.path) ?: Files.getLastModifiedTime(d.path).toMillis() else maxOf(d.added, Files.getLastModifiedTime(d.path).toMillis()))
         }
         for ((path, a) in found) if (path !in items)
             items[path] = Download(path, date(path) ?: a.lastModifiedTime().toMillis(), a.size(), 'D')

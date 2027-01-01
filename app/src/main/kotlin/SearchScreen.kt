@@ -58,9 +58,9 @@ fun SearchScreen(m: BrowserModel) {
     fun keyNow() = if (m.recents) "RECENT" else viewKey(activeFilter(m.query, m.filter))
     fun view(): ViewSetting {
         val key = keyNow()
-        // «Reciente» empieza en detalles para que se vea la ubicación.
+        // «Reciente» empieza como lista.
         return chosenViews[key] ?: if (key == "RECENT" && prefs.getString("view_RECENT", null) == null)
-            ViewSetting(ViewMode.DETAIL, false) else savedView(key) { prefs.all[it] }
+            ViewSetting(ViewMode.LIST, false) else savedView(key) { prefs.all[it] }
     }
     fun setView(next: ViewSetting) {
         val key = keyNow()
@@ -104,7 +104,7 @@ fun SearchScreen(m: BrowserModel) {
     LaunchedEffect(m.filter, m.query) { m.picked = emptySet() }
     // El historial se relee mientras está a la vista, para que entren las descargas nuevas.
     LaunchedEffect(m.recents, m.operations) {
-        while (m.recents) { m.loadRecents(); kotlinx.coroutines.delay(5000) }
+        while (m.recents) { m.loadRecents(); kotlinx.coroutines.delay(10000) }
     }
     // Tras borrar o mover se quitan de los resultados los que ya no existen.
     val seen = remember { m.operations }
@@ -166,14 +166,17 @@ fun SearchScreen(m: BrowserModel) {
             }
             Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall)
+        } else if (m.recents) Row(touch.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (mark != null) SelectCircle(mark)
+            RecentIcon(thumb, if (large) 64.dp else 48.dp, side)
+            RecentText(thumb, mode == ViewMode.DETAIL, Modifier.weight(1f))
+            if (mode == ViewMode.DETAIL && go != null && m.picked.isEmpty()) TextButton(go) { Text("Ir") }
         } else Row(touch.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (mark != null) SelectCircle(mark)
             Thumbnail(thumb, Modifier.size(if (large) 80.dp else 44.dp), side)
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 Text(name)
                 if (go != null) Details(thumb)
-                if (mode == ViewMode.DETAIL && m.recents) Text("Tipo: ${thumb.path.ext.uppercase().ifEmpty { "sin extensión" }}",
-                    style = MaterialTheme.typography.bodySmall)
                 if (mode == ViewMode.DETAIL) Text("${thumb.path.parent}", style = MaterialTheme.typography.bodySmall)
             }
             if (go != null && m.picked.isEmpty()) TextButton(go) { Text("Ir") }
@@ -223,7 +226,7 @@ fun SearchScreen(m: BrowserModel) {
             IconButton({ choosing = true }) { Icon(painterResource(R.drawable.ic_view_list), "Ver como") }
         }
         if (m.recents) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Reciente · descargas", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
+            Text("Reciente", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
             if (m.gone.isNotEmpty()) TextButton({ m.showGone = !m.showGone; m.picked = emptySet() }) {
                 Text(if (m.showGone) "Ver descargas" else "No disponibles (${m.gone.size})")
             }
