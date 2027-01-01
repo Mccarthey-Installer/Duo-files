@@ -44,6 +44,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     val panels = listOf(Panel(root), Panel(root))
     var active by mutableStateOf(0)
     var busy by mutableStateOf(false)
+    var operations by mutableStateOf(0)
     var message by mutableStateOf<String?>(null)
     var viewing by mutableStateOf<Path?>(null)
     /** Orden que se veía al abrir el visor; null = el de la carpeta. */
@@ -111,7 +112,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         busy = true; cancel.set(false)
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching(block) }.onFailure { message = it.message ?: it.toString() }
-            busy = false; FolderSizes.invalidate(); refresh()
+            busy = false; operations++; FolderSizes.invalidate(); refresh()
         }
     }
     fun cancel() = cancel.set(true)

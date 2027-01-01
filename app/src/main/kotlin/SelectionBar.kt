@@ -1,0 +1,30 @@
+package app.duofiles.manager
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun SelectCircle(picked: Boolean) =
+    Box(Modifier.padding(6.dp).size(26.dp).clip(CircleShape)
+        .background(if (picked) Color.White else Color(0x66000000)).border(2.dp, Color.White, CircleShape),
+        Alignment.Center) { if (picked) Text("✓", color = Color.Black) }
+
+@Composable
+fun BarAction(icon: Int, label: String, onClick: () -> Unit) =
+    Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(painterResource(icon), null, Modifier.size(26.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium)
+    }
