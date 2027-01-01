@@ -199,6 +199,43 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         p.arrived = p.arrived.union(names); p.scrollTo = names.first()
     }
 
+    /** Copia o mueve sin reemplazar nunca: si el nombre ya existe, quedan los dos. */
+    fun transfer(items: List<Path>, to: Path, move: Boolean, done: (List<String>) -> Unit) {
+        val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        run(after = { done(arrived.toList()) }) {
+            try { ops.transfer(items, to, move, Conflict.KEEP_BOTH) { arrived.add(it) } }
+            finally {
+                if (move) items.forEach { from ->
+                    val name = if (from.name in arrived) from.name else arrived.singleOrNull().takeIf { items.size == 1 }
+                    if (name != null) followDownload(from, to.resolve(name))
+                }
+            }
+        }
+    }
+
+    /** Doble panel: lo seleccionado va a la carpeta que está abierta en el otro panel. */
+    fun sendToOtherPanel(move: Boolean) {
+        if (busy) return
+        val source = panels[active]
+        val receiver = panels[1 - active]
+        val items = source.visibleSelection
+        val to = receiver.dir
+        when {
+            items.isEmpty() -> {}
+            receiver.zip != null -> message = "El otro panel está dentro de un ZIP. Salí del ZIP y abrí la carpeta de destino."
+            items.any { it.parent == to } -> message = "Los dos paneles están en la misma carpeta. Abrí en el otro panel la carpeta de destino."
+            items.any { java.nio.file.Files.isDirectory(it) && to.startsWith(it) } ->
+                message = "Una carpeta no se puede ${if (move) "mover" else "copiar"} dentro de sí misma."
+            else -> {
+                source.selected = emptySet()
+                transfer(items, to, move) { names ->
+                    markArrived(receiver, to, names)
+                    if (receiver.dir == to) receiver.scrollTo = names.firstOrNull()
+                }
+            }
+        }
+    }
+
     fun showCreated(p: Panel, dir: Path, name: String) {
         if (p.dir != dir) return
         markArrived(p, dir, listOf(name)); p.created = name; p.scrollTo = name
@@ -312,7 +349,11 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                 TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
                 TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
             }
-            ActionBar(m, { p.visibleSelection }, act = { if (!m.busy) m.action = m.actionFor(it) }) {
+            ActionBar(m, { p.visibleSelection }, act = {
+                // Con un solo panel se elige el destino en el explorador.
+                if (!single && (it == Op.MOVE || it == Op.COPY)) m.sendToOtherPanel(it == Op.MOVE)
+                else if (!m.busy) m.action = m.actionFor(it)
+            }) {
                 val items = p.visibleSelection
                 val files = items.filter { !java.nio.file.Files.isDirectory(it) }
                 if (files.size < items.size) m.message = "Las carpetas no se pueden compartir. Comprimilas primero."

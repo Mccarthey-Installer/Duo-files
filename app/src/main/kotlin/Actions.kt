@@ -96,18 +96,8 @@ fun Actions(m: BrowserModel) {
                 a.items.none { Files.isDirectory(it) && to.startsWith(it) } && !(move && a.items.all { it.parent == to })
             }, close) { to ->
                 done()
-                val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
                 // Al terminar se va a la carpeta de destino, con lo llegado en verde.
-                m.run(after = { m.reveal(to, arrived.toList()) }) {
-                    // Nunca reemplaza: si el nombre ya existe, quedan los dos.
-                    try { m.ops.transfer(a.items, to, move, Conflict.KEEP_BOTH) { arrived.add(it) } }
-                    finally {
-                        if (move) a.items.forEach { from ->
-                            val name = if (from.name in arrived) from.name else arrived.singleOrNull().takeIf { a.items.size == 1 }
-                            if (name != null) m.followDownload(from, to.resolve(name))
-                        }
-                    }
-                }
+                m.transfer(a.items, to, move) { m.reveal(to, it) }
             }
         }
         Op.RENAME -> {
