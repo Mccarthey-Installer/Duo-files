@@ -5,7 +5,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "app.duofiles.manager"; minSdk = 26; targetSdk = 35
-        versionCode = 25; versionName = "0.3.19"
+        versionCode = 26; versionName = "0.3.20"
     }
     signingConfigs {
         if (store != null) create("duo") {

@@ -101,7 +101,18 @@ class DuoEditor(context: Context) : CodeEditor(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!swatches || searcher.hasQuery()) return
-        runCatching { drawSwatches(canvas) }.onFailure { swatches = false }
+        // Sora desplaza el lienzo al hacer scroll: se compensa igual que hace su propio dibujo,
+        // y se recorta para que nada salga del editor.
+        val state = canvas.save()
+        try {
+            canvas.translate(offsetX.toFloat(), offsetY.toFloat())
+            canvas.clipRect(measureTextRegionOffset(), 0f, width.toFloat(), height.toFloat())
+            drawSwatches(canvas)
+        } catch (e: Exception) {
+            swatches = false
+        } finally {
+            canvas.restoreToCount(state)
+        }
     }
 
     private fun drawSwatches(canvas: Canvas) {
