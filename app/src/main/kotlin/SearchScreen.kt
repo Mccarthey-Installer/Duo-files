@@ -74,6 +74,9 @@ fun SearchScreen(m: BrowserModel) {
             if (m.recents && query.isEmpty() && type == null) Results(files = index.sortedByDescending { it.modified })
             else searchHits(index, query, type).let { Results(it.folders, it.files, groupByFolder(it.files)) }
         }
+        // Si se está arriba del todo, las descargas nuevas deben quedar a la vista.
+        if (m.recents && m.gridState.firstVisibleItemIndex == 0 && m.gridState.firstVisibleItemScrollOffset == 0)
+            m.gridState.requestScrollToItem(0)
         m.results = value
     }
     val selecting = m.picked.isNotEmpty()
@@ -167,10 +170,11 @@ fun SearchScreen(m: BrowserModel) {
             Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall)
         } else if (m.recents) Row(touch.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (mark != null) SelectCircle(mark)
             RecentIcon(thumb, if (large) 64.dp else 48.dp, side)
             RecentText(thumb, mode == ViewMode.DETAIL, Modifier.weight(1f))
             if (mode == ViewMode.DETAIL && go != null && m.picked.isEmpty()) TextButton(go) { Text("Ir") }
+            // Casilla fija a la derecha del peso: marca solo este archivo, sin abrir menús.
+            Checkbox(key in m.picked, { toggle(key) }, colors = CheckboxDefaults.colors(checkedColor = SelectGreen))
         } else Row(touch.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (mark != null) SelectCircle(mark)
             Thumbnail(thumb, Modifier.size(if (large) 80.dp else 44.dp), side)
@@ -255,7 +259,9 @@ fun SearchScreen(m: BrowserModel) {
             else if (folder != null) "${folderName(folder.dir)} (${folder.files.size})"
             else if (albums) "${results.files.size} archivos · ${results.groups.size} carpetas"
             else "${results.folders.size + results.files.size} resultados",
-            Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelMedium)
+            // Misma altura que la barra de selección: la lista no salta al marcar la primera casilla.
+            (if (m.recents) Modifier.heightIn(min = 48.dp).wrapContentHeight() else Modifier).padding(horizontal = 12.dp),
+            style = MaterialTheme.typography.labelMedium)
         if (m.busy) Row(verticalAlignment = Alignment.CenterVertically) {
             LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
             TextButton({ m.cancel() }) { Text("Cancelar") }

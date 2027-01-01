@@ -5,9 +5,21 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.file.*
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 
 /** [state]: 'D' descarga presente, 'G' ya no está, 'I' creado por Dúo Files (no es descarga). */
-data class Download(val path: Path, val added: Long, val size: Long, val state: Char)
+data class Download(val path: Path, val added: Long, val size: Long, val state: Char,
+    /** Fecha interna del archivo, solo para saber si lo reescribieron. null = historial antiguo. */
+    val modified: Long? = null)
+
+/** Margen entre relojes al comparar fechas del mismo teléfono. */
+private const val TOLERANCE = 120_000L
+
+/**
+ * Último cambio anotado por el sistema. A diferencia de la fecha de modificación, ninguna app puede
+ * fijarlo: lo extraído de un ZIP conserva la hora del ZIP (GitHub la guarda en UTC).
+ */
+fun changeTime(path: Path): Long? = runCatching { (Files.getAttribute(path, "unix:ctime") as FileTime).toMillis() }.getOrNull()
 
 private val partial = listOf(".crdownload", ".part", ".partial", ".tmp", ".download", ".temp")
 private val skipped = setOf("Sent", "Private", "WhatsApp Voice Notes", "WhatsApp Stickers")
@@ -15,15 +27,20 @@ private val skipped = setOf("Sent", "Private", "WhatsApp Voice Notes", "WhatsApp
 /** Historial de lo que aparece en las carpetas de descarga. Se guarda en [store]. */
 class DownloadLog(private val store: Path, private val roots: List<Path>) {
     private val items = LinkedHashMap<Path, Download>()
+    /** Copia de solo lectura: la pantalla la consulta sin esperar a que termine un recorrido. */
+    @Volatile private var view = emptyList<Download>()
+    private var written: List<String>? = null
 
     init {
         if (Files.exists(store)) Files.readAllLines(store).forEach { line ->
             runCatching {
-                val (state, added, size, name) = line.split('\t')
+                val fields = line.split('\t')
+                val (state, added, size, name) = fields
                 val path = Paths.get(URLDecoder.decode(name, "UTF-8"))
-                items[path] = Download(path, added.toLong(), size.toLong(), state[0])
+                items[path] = Download(path, added.toLong(), size.toLong(), state[0], fields.getOrNull(4)?.toLong())
             }
         }
+        view = items.values.toList()
     }
 
     private fun files(): Map<Path, BasicFileAttributes> {
@@ -46,18 +63,44 @@ class DownloadLog(private val store: Path, private val roots: List<Path>) {
         return found
     }
 
-    /** Anota lo nuevo y actualiza lo que desapareció. Devuelve las rutas presentes en las carpetas. */
-    @Synchronized fun scan(date: (Path) -> Long?): Set<Path> {
+    fun scan(date: (Path) -> Long?): Set<Path> = scan(date, ::changeTime)
+
+    /**
+     * Anota lo nuevo y actualiza lo que desapareció. Devuelve las rutas presentes en las carpetas.
+     * [date] es cuándo Android registró el archivo y [changed] su último cambio según el sistema.
+     */
+    @Synchronized fun scan(date: (Path) -> Long?, changed: (Path) -> Long?, now: () -> Long = System::currentTimeMillis): Set<Path> {
         val found = files()
-        for (d in items.values.toList()) {
-            val there = Files.exists(d.path)
-            if (!there && d.state == 'I') items.remove(d.path)
-            else if (!there) items[d.path] = d.copy(state = 'G')
-            else if (d.state != 'I') items[d.path] = d.copy(state = 'D', size = Files.size(d.path),
-                added = if (d.state == 'G') date(d.path) ?: Files.getLastModifiedTime(d.path).toMillis() else maxOf(d.added, Files.getLastModifiedTime(d.path).toMillis()))
+        val time = now()
+        fun arrival(path: Path, modified: Long): Long {
+            val system = changed(path)
+            val limit = minOf(system ?: time, time)
+            return date(path)?.takeIf { it > 0 && it <= limit + TOLERANCE } ?: minOf(system ?: modified, time)
         }
-        for ((path, a) in found) if (path !in items)
-            items[path] = Download(path, date(path) ?: a.lastModifiedTime().toMillis(), a.size(), 'D')
+        for (d in items.values.toList()) {
+            // Lo recorrido ya trae sus datos: no se vuelve a preguntar al disco por cada archivo.
+            val a = found[d.path] ?: runCatching { Files.readAttributes(d.path, BasicFileAttributes::class.java) }.getOrNull()
+            if (a == null) {
+                if (d.state == 'I') items.remove(d.path) else items[d.path] = d.copy(state = 'G')
+                continue
+            }
+            if (d.state == 'I') continue
+            val modified = a.lastModifiedTime().toMillis()
+            val rewritten = if (d.modified == null) modified > d.added else modified != d.modified || a.size() != d.size
+            val added = when {
+                d.state == 'G' -> arrival(d.path, modified)
+                rewritten -> minOf(changed(d.path) ?: modified, time)
+                // Historial antiguo: una hora tomada del archivo y posterior a lo que vio el sistema es falsa.
+                d.modified == null && (d.added == modified || d.added > time) &&
+                    changed(d.path)?.let { d.added > it + TOLERANCE } == true -> arrival(d.path, modified)
+                else -> d.added
+            }
+            items[d.path] = Download(d.path, added, a.size(), 'D', modified)
+        }
+        for ((path, a) in found) if (path !in items) {
+            val modified = a.lastModifiedTime().toMillis()
+            items[path] = Download(path, arrival(path, modified), a.size(), 'D', modified)
+        }
         save()
         return found.keys
     }
@@ -83,13 +126,21 @@ class DownloadLog(private val store: Path, private val roots: List<Path>) {
         save()
     }
 
-    @Synchronized fun downloads() = items.values.filter { it.state == 'D' }.sortedByDescending { it.added }
-    @Synchronized fun gone() = items.values.filter { it.state == 'G' }.sortedByDescending { it.added }
+    fun downloads() = view.filter { it.state == 'D' }.sortedByDescending { it.added }
+    fun gone() = view.filter { it.state == 'G' }.sortedByDescending { it.added }
+
+    /** El historial guardado, comprobando que los primeros [check] sigan existiendo. */
+    fun saved(check: Int) = downloads().filterIndexed { i, d -> i >= check || Files.exists(d.path) }
     @Synchronized fun forgetGone() { items.values.removeAll { it.state == 'G' }; save() }
 
     private fun save() {
+        view = items.values.toList()
+        val lines = view.map { "${it.state}\t${it.added}\t${it.size}\t${URLEncoder.encode(it.path.toString(), "UTF-8")}" +
+            (it.modified?.let { m -> "\t$m" } ?: "") }
+        if (lines == written) return
         val temp = store.resolveSibling("${store.fileName}.tmp")
-        Files.write(temp, items.values.map { "${it.state}\t${it.added}\t${it.size}\t${URLEncoder.encode(it.path.toString(), "UTF-8")}" })
+        Files.write(temp, lines)
         Files.move(temp, store, StandardCopyOption.REPLACE_EXISTING)
+        written = lines
     }
 }

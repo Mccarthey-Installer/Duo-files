@@ -69,6 +69,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var gone by mutableStateOf(listOf<Download>())
     private val downloads by lazy { downloadLog(getApplication<Application>(), root) }
     private val dates get() = mediaDates(getApplication<Application>())
+    /** Última lista de «Reciente», lista para mostrarse al entrar. */
+    private var recent = listOf<Entry>()
     /** Solo al entrar con «Buscar»: abre el teclado una vez. */
     var focusSearch = false
     var query by mutableStateOf("")
@@ -89,7 +91,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     val ops = FileOps(cancelled = { cancel.get() })
     fun cancelled() = cancel.get()
 
-    init { zipCache.deleteRecursively(); refresh() }
+    init { zipCache.deleteRecursively(); refresh(); viewModelScope.launch { readHistory() } }
 
     fun open(p: Panel, dir: Path, record: Boolean = true) {
         if (record && dir != p.dir) p.history.add(p.dir)
@@ -118,24 +120,42 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openRecents() {
-        indexJob?.cancel(); index = emptyList(); results = Results(); group = null; filter = null; query = ""
-        showGone = false; focusSearch = false; indexing = true; recents = true; searching = true
+        indexJob?.cancel(); index = recent; results = Results(files = recent); group = null; filter = null; query = ""
+        showGone = false; focusSearch = false; indexing = recent.isEmpty(); recents = true; searching = true
         viewModelScope.launch { gridState.scrollToItem(0) }
     }
-    suspend fun loadRecents() {
+    /** Lee el historial guardado, sin recorrer las carpetas. */
+    private suspend fun readHistory() {
+        val (saved, missing) = withContext(Dispatchers.IO) {
+            runCatching { downloads.saved(100).asEntries() to downloads.gone() }.getOrNull()
+        } ?: return
+        if (recent.isEmpty()) { recent = saved; gone = missing }
+        if (recents && index.isEmpty() && saved.isNotEmpty()) { index = saved; indexing = false }
+    }
+    /** Recorre las carpetas en segundo plano y deja la lista al día. */
+    private suspend fun scanHistory(): Boolean {
         val (present, missing) = withContext(Dispatchers.IO) {
             runCatching {
-                if (!busy) downloads.scan(dates)
-                downloads.downloads().map { Entry(it.path, false, it.size, it.added) } to downloads.gone()
+                if (!busy) downloads.scan(dates, ::systemChange)
+                downloads.downloads().asEntries() to downloads.gone()
             }.getOrNull()
-        } ?: return run { indexing = false }
+        } ?: return false
+        recent = present; gone = missing
+        return true
+    }
+    suspend fun loadRecents() {
+        if (index.isEmpty()) readHistory()
+        val done = scanHistory()
         if (!recents) return
-        index = present; gone = missing; indexing = false
+        if (done) index = recent
+        indexing = false
     }
     /** Anota descargas aunque no se entre en «Reciente». */
     fun recordDownloads() {
-        if (!busy) viewModelScope.launch(Dispatchers.IO) { runCatching { downloads.scan(dates) } }
+        if (!busy) viewModelScope.launch { scanHistory() }
     }
+    /** Lo borrado desde el visor no debe reaparecer al volver a entrar. */
+    fun removed(path: Path) { index = index.filterNot { it.path == path }; recent = recent.filterNot { it.path == path } }
     fun forgetGone() {
         viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { downloads.forgetGone() } }; gone = emptyList(); showGone = false }
     }
@@ -179,11 +199,11 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         busy = true; cancel.set(false)
         viewModelScope.launch {
             // Lo que exista antes puede ser descarga; lo que cree la operación, no.
-            val before = withContext(Dispatchers.IO) { runCatching { downloads.scan(dates) }.getOrNull() }
+            val before = withContext(Dispatchers.IO) { runCatching { downloads.scan(dates, ::systemChange) }.getOrNull() }
             withContext(Dispatchers.IO) { runCatching(block) }.onFailure { message = it.message ?: it.toString() }
             if (before != null) withContext(Dispatchers.IO) { runCatching { downloads.internal(before) } }
             after()
-            busy = false; operations++; FolderSizes.invalidate(); refresh()
+            busy = false; operations++; FolderSizes.invalidate(); refresh(); recordDownloads()
         }
     }
     fun cancel() = cancel.set(true)
@@ -199,7 +219,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     LaunchedEffect(focused) { if (focused) { FolderSizes.invalidate(); m.refresh(); m.recordDownloads() } }
     if (viewing != null) { val temporary = viewing.startsWith(m.zipCache.toPath())
         Viewer(viewing, dark, order = m.viewingOrder, exportTo = if (temporary) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath() else null,
-            deleted = { gone -> m.index = m.index.filterNot { it.path == gone } }) { m.viewing = null; m.viewingOrder = null; FolderSizes.invalidate(); m.refresh() }; return }
+            deleted = { gone -> m.removed(gone) }) { m.viewing = null; m.viewingOrder = null; FolderSizes.invalidate(); m.refresh() }; return }
     if (m.searching) { SearchScreen(m); return }
     val sharing = m.sharing
     if (sharing != null) { ShareScreen(m, sharing); return }

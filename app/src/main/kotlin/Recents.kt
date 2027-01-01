@@ -36,6 +36,11 @@ fun mediaDates(context: Context): (Path) -> Long? {
     return { path -> dates[path.toString()] }
 }
 
+/** Último cambio según el sistema de archivos, en tiempo universal. */
+fun systemChange(path: Path): Long? = runCatching { android.system.Os.stat(path.toString()).st_ctime * 1000 }.getOrNull()
+
+fun List<Download>.asEntries() = map { Entry(it.path, false, it.size, it.added) }
+
 /** Lo que estaba en el historial y ya no existe: se informa, sin accesos que fallen. */
 @Composable
 fun GoneList(list: List<Download>, modifier: Modifier, forget: () -> Unit) {
