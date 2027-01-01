@@ -83,7 +83,8 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
             Text(path.fileName.toString(), Modifier.weight(1f).padding(top = 14.dp), maxLines = 1)
             if (loaded.isSuccess) {
                 TextButton({ editor.selectAll() }) { Text("Todo") }
-                TextButton({ editor.undo() }) { Text("↶", fontSize = 26.sp) }
+                TextButton({ editor.undo() }, Modifier.width(40.dp), contentPadding = PaddingValues(0.dp)) { Text("↶", fontSize = 26.sp) }
+                TextButton({ editor.redo() }, Modifier.width(40.dp), contentPadding = PaddingValues(0.dp)) { Text("↷", fontSize = 26.sp) }
                 TextButton({
                     val value = editor.text.toString()
                     val result = runCatching {

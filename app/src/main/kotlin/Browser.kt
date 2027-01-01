@@ -127,23 +127,6 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         if (p.selected.isNotEmpty()) p.selected = emptySet() else m.back(p)
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            if (p.selected.isEmpty()) {
-                TextButton({ m.search(m.root) }) { Text("🔍 Buscar") }
-                ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }
-                ToolbarIcon(R.drawable.ic_swap, "Intercambiar paneles") {
-                    val a = m.panels[0].dir; m.open(m.panels[0], m.panels[1].dir); m.open(m.panels[1], a)
-                }
-                TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
-                if (single) TextButton({ m.active = 1 - m.active }) { Text("Panel ${m.active + 1}") }
-                ToolbarIcon(R.drawable.ic_refresh, "Actualizar") { FolderSizes.invalidate(); m.refresh() }
-                TextButton(toggleTheme) { Text("Tema") }
-            } else {
-                TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
-                TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
-                TextButton({ m.action = m.actionFor(Op.MENU) }, enabled = !m.busy) { Text("⋮ Acciones") }
-            }
-        }
         if (m.busy) Row {
             LinearProgressIndicator(Modifier.weight(1f).padding(16.dp))
             TextButton({ m.cancel() }) { Text("Cancelar") }
@@ -165,6 +148,19 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         else m.action = Action(Op.OPEN_WITH, listOf(e.path), panel.dir, panel.dir)
                     },
                     hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path); if (!m.busy) m.action = m.actionFor(Op.MENU) })
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            if (p.selected.isEmpty()) {
+                TextButton({ m.search(m.root) }) { Text("🔍 Buscar") }
+                ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }
+                TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
+                ToolbarIcon(R.drawable.ic_refresh, "Actualizar") { FolderSizes.invalidate(); m.refresh() }
+                TextButton(toggleTheme) { Text("Tema") }
+            } else {
+                TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
+                TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
+                TextButton({ m.action = m.actionFor(Op.MENU) }, enabled = !m.busy) { Text("⋮ Acciones") }
             }
         }
     }
