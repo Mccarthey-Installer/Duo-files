@@ -38,13 +38,21 @@ fun compress(sources: List<Path>, output: Path, password: String = "", overwrite
         ZipOutputStream(Files.newOutputStream(temp), password.takeIf { it.isNotEmpty() }?.toCharArray()).use { zip ->
             val buffer = ByteArray(64 * 1024)
             fun check() { if (cancelled()) throw Cancelled() }
+            // Dos elementos de carpetas distintas pueden llamarse igual: dentro del ZIP se numeran.
+            val used = HashSet<String>()
             for (source in sources) Files.walk(source).use { walk ->
+                val name = source.fileName.toString()
+                val dot = name.lastIndexOf('.').takeIf { it > 0 && !Files.isDirectory(source) } ?: name.length
+                val top = generateSequence(1) { it + 1 }
+                    .map { if (it == 1) name else "${name.substring(0, dot)} ($it)${name.substring(dot)}" }
+                    .first { used.add(it.lowercase()) }
                 for (p in walk.iterator()) {
                     check()
                     val dir = Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
                     if (!dir && !Files.isRegularFile(p)) continue
                     val params = ZipParameters()
-                    params.fileNameInZip = source.parent.relativize(p).toString() + if (dir) "/" else ""
+                    val inside = source.relativize(p).toString()
+                    params.fileNameInZip = (if (inside.isEmpty()) top else "$top/$inside") + if (dir) "/" else ""
                     params.lastModifiedFileTime = Files.getLastModifiedTime(p).toMillis()
                     if (dir) { params.compressionMethod = CompressionMethod.STORE; params.entrySize = 0 }
                     else if (password.isNotEmpty()) { params.isEncryptFiles = true; params.encryptionMethod = EncryptionMethod.AES }

@@ -75,7 +75,7 @@ fun SearchScreen(m: BrowserModel) {
         else m.results.folders.map { it.path }.filter { it in marked } +
             m.results.groups.filter { it.dir in marked }.flatMap { g -> g.files.map { it.path } }
     }
-    fun toggle(path: Path) { m.picked = if (path in m.picked) m.picked - path else m.picked + path }
+    fun toggle(path: Path) { m.picked = m.picked.toggle(path) }
     fun act(op: Op) {
         val items = chosen()
         if (items.isNotEmpty() && !m.busy) m.action = Action(op, items, items.first().parent, m.panels[1 - m.active].dir)
