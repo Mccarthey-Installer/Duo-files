@@ -190,6 +190,15 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         if (p.dir == dir) p.arrived = p.arrived.union(names)
     }
 
+    /** Lleva el panel activo a [dir] y marca en verde lo que llegó, hasta salir de esa carpeta. */
+    fun reveal(dir: Path, names: List<String>) {
+        if (names.isEmpty()) return
+        closeSearch(); sharing = null
+        val p = panels[active]
+        open(p, dir)
+        p.arrived = p.arrived.union(names); p.scrollTo = names.first()
+    }
+
     fun showCreated(p: Panel, dir: Path, name: String) {
         if (p.dir != dir) return
         markArrived(p, dir, listOf(name)); p.created = name; p.scrollTo = name
@@ -283,24 +292,32 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         if (panel.selected.isEmpty()) m.opened(panel, e.path.name)
                         if (panel.selected.isNotEmpty()) panel.selected = panel.selected.toggle(e.path)
                         else if (e.isDirectory) m.open(panel, e.path)
-                        else if (isBackupName(e.path.name)) m.action = Action(Op.MENU, listOf(e.path), panel.dir, m.panels[1 - i].dir)
+                        else if (isBackupName(e.path.name)) panel.selected = setOf(e.path)
                         else m.openFile(context, e.path) { m.openZip(panel, e.path) }
                     },
-                    hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path); if (!m.busy) m.action = m.actionFor(Op.MENU) },
+                    hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path) },
                     onToggle = { e -> m.active = i; panel.selected = panel.selected.toggle(e.path) })
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            if (p.selected.isEmpty()) {
+        if (p.selected.isEmpty())
+            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 TextButton({ m.focusSearch = true; m.search(m.root) }) { Text("🔍 Buscar") }
-                ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir, p.dir) }
+                ToolbarIcon(R.drawable.ic_add, "Crear", !m.busy && p.zip == null) { m.action = Action(Op.NEW_FOLDER, emptyList(), p.dir) }
                 TextButton({ single = !single }) { Text(if (single) "◫ Doble" else "▢ Uno") }
                 TextButton(toggleTheme) { Text("Tema") }
                 TextButton({ m.openRecents() }) { Text("Reciente") }
-            } else {
+            }
+        else {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
                 TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
-                TextButton({ m.action = m.actionFor(Op.MENU) }, enabled = !m.busy) { Text("⋮ Acciones") }
+            }
+            ActionBar(m, { p.visibleSelection }, act = { if (!m.busy) m.action = m.actionFor(it) }) {
+                val items = p.visibleSelection
+                val files = items.filter { !java.nio.file.Files.isDirectory(it) }
+                if (files.size < items.size) m.message = "Las carpetas no se pueden compartir. Comprimilas primero."
+                else if (files.size == 1) { share(context, files); p.selected = emptySet() }
+                else m.sharing = files
             }
         }
     }
@@ -356,7 +373,8 @@ private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: 
                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         }
         // Espera a que la lista ya incluya lo creado.
-        LaunchedEffect(panel.scrollTo, panel.entries) {
+        LaunchedEffect(panel.scrollTo, panel.entries, panel.loaded) {
+            if (panel.loaded != panel.dir) return@LaunchedEffect
             val at = panel.entries.indexOfFirst { it.path.name == panel.scrollTo }
             if (at >= 0) { panel.scroll(panel.dir).scrollToItem(at); panel.scrollTo = null }
         }

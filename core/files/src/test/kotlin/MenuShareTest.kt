@@ -4,7 +4,7 @@ import org.junit.Test
 
 class MenuShareTest {
     @Test fun ordenDeUnArchivoEditable() {
-        assertEquals(listOf("Abrir", "Compartir", "Eliminar", "Mover al otro panel", "Copiar al otro panel", "Comprimir",
+        assertEquals(listOf("Abrir", "Compartir", "Eliminar", "Mover", "Copiar", "Comprimir",
             "Renombrar", "Duplicar", "Editar", "Información", "Abrir con…", "Seleccionar varios"),
             menuFor(listOf(MenuTarget("a.sh", false, true))).map { it.label })
         assertEquals(6, menuFor(listOf(MenuTarget("a.sh", false, true))).count { it.primary })

@@ -105,14 +105,14 @@ fun ZipPasswordDialog(m: BrowserModel) {
         })
 }
 
-/** Contenido del ZIP: tocar abre; mantener presionado extrae ese elemento al otro panel. */
+/** Contenido del ZIP: tocar abre; mantener presionado extrae ese elemento. */
 @Composable
 fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modifier: Modifier, activate: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val children = remember(zip, zip.inner) { zipChildren(zip.items, zip.inner) }
     var pending by remember(zip) { mutableStateOf<ZipItem?>(null) }
-    val other = m.panels[1 - m.panels.indexOf(panel)].dir
+    var everything by remember(zip) { mutableStateOf(false) }
 
     // Abrir no es una operación: sin barra de progreso ni escaneo de descargas.
     fun view(item: ZipItem) {
@@ -153,13 +153,7 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
         }
         Text(summary, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-        TextButton({
-            activate()
-            m.run {
-                val out = extract(zip.file, other, zip.password) { m.cancelled() }
-                m.message = "Extraído en $out"
-            }
-        }, enabled = !m.busy) { Text("Extraer todo al otro panel") }
+        TextButton({ activate(); everything = true }, enabled = !m.busy) { Text("Extraer todo…") }
         LazyColumn(state = zip.scroll.getOrPut(zip.inner) { LazyListState() }) {
             items(children, key = { it.path }) { item ->
                 Row(Modifier.fillMaxWidth().combinedClickable(
@@ -181,18 +175,16 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
             }
         }
     }
-    pending?.let { item ->
-        AlertDialog(onDismissRequest = { pending = null }, title = { Text("Extraer") },
-            text = { Text("${item.name}\n\nDestino: $other") },
-            dismissButton = { TextButton({ pending = null }) { Text("Cancelar") } },
-            confirmButton = {
-                TextButton({
-                    pending = null
-                    m.run {
-                        val out = extractItem(zip.file, item, other, zip.password) { m.cancelled() }
-                        m.message = "Extraído en $out"
-                    }
-                }) { Text("Extraer") }
-            })
+    if (everything || pending != null) {
+        val close = { everything = false; pending = null }
+        FolderPicker(m, panel.dir, "Extraer aquí", { true }, close) { to ->
+            val item = pending
+            close()
+            var out: Path? = null
+            m.run(after = { out?.let { m.reveal(it.parent, listOf(it.name)) } }) {
+                out = if (item == null) extract(zip.file, to, zip.password) { m.cancelled() }
+                    else extractItem(zip.file, item, to, zip.password) { m.cancelled() }
+            }
+        }
     }
 }

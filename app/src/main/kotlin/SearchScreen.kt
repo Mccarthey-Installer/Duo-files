@@ -80,7 +80,6 @@ fun SearchScreen(m: BrowserModel) {
         m.results = value
     }
     val selecting = m.picked.isNotEmpty()
-    var more by remember { mutableStateOf(false) }
     // Estas funciones consultan el estado en el momento del toque, nunca una copia anterior.
     // Las categorías de archivos se ven por carpetas; al escribir o en «Carpetas», como lista.
     fun grouped() = !m.recents && activeFilter(m.query, m.filter).let { it != null && it != SearchFilter.FOLDERS }
@@ -102,7 +101,7 @@ fun SearchScreen(m: BrowserModel) {
     }
     fun act(op: Op) {
         val items = chosen()
-        if (items.isNotEmpty() && !m.busy) m.action = Action(op, items, items.first().parent, m.panels[1 - m.active].dir)
+        if (items.isNotEmpty() && !m.busy) m.action = Action(op, items, items.first().parent)
     }
     LaunchedEffect(m.filter, m.query) { m.picked = emptySet() }
     // El historial se relee mientras está a la vista, para que entren las descargas nuevas.
@@ -131,12 +130,9 @@ fun SearchScreen(m: BrowserModel) {
     fun reveal(e: Entry) {
         m.closeSearch(); m.open(panel, e.path.parent); panel.selected = setOf(e.path); m.action = null
     }
-    fun menu(e: Entry) {
-        m.action = Action(Op.MENU, listOf(e.path), e.path.parent, m.panels[1 - m.active].dir)
-    }
     fun open(e: Entry) {
         if (e.isDirectory) { m.closeSearch(); m.open(panel, e.path) }
-        else if (isBackupName(e.path.name)) menu(e)
+        else if (isBackupName(e.path.name)) m.picked = setOf(e.path)
         else if (kindOf(e.path) != null) {
             // Al deslizar se sigue el mismo orden de la cuadrícula (más recientes primero).
             m.viewingOrder = (opened()?.files ?: m.results.files).map { it.path }
@@ -150,12 +146,7 @@ fun SearchScreen(m: BrowserModel) {
     fun cell(thumb: Entry, key: Path, name: String, click: () -> Unit, go: (() -> Unit)?) {
         val mark = if (m.picked.isNotEmpty()) key in m.picked else null
         val touch = Modifier.fillMaxWidth().combinedClickable(
-            onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() }, onLongClick = {
-                // En «Reciente», mantener presionado abre además el menú completo.
-                val first = m.recents && m.picked.isEmpty() && !m.busy
-                toggle(key)
-                if (first) menu(thumb)
-            })
+            onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() }, onLongClick = { toggle(key) })
         val (mode, large) = view()
         // Píxeles de la miniatura según el tamaño en pantalla.
         val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
@@ -272,34 +263,9 @@ fun SearchScreen(m: BrowserModel) {
                 }
             }
         }
-        if (selecting) Surface(Modifier.fillMaxWidth().padding(8.dp), RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant) {
-            Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                BarAction(R.drawable.ic_move, "Mover") { act(Op.MOVE) }
-                BarAction(R.drawable.ic_copy, "Copiar") { act(Op.COPY) }
-                BarAction(R.drawable.ic_share, "Compartir") {
-                    val shareable = chosen().filter { !Files.isDirectory(it) }
-                    if (shareable.isNotEmpty()) share(context, shareable)
-                }
-                BarAction(R.drawable.ic_delete, "Eliminar") { act(Op.DELETE) }
-                Box {
-                    BarAction(R.drawable.ic_more, "Más") { more = true }
-                    DropdownMenu(more, { more = false }) {
-                        val items = chosen()
-                        val one = items.singleOrNull()
-                        @Composable
-                        fun option(label: String, run: () -> Unit) =
-                            DropdownMenuItem(text = { Text(label) }, onClick = { more = false; run() })
-                        // El menú completo del explorador: abrir, duplicar, editar…
-                        option("Todas las acciones") { act(Op.MENU) }
-                        option("Copiar al portapapeles") { copyToClipboard(context, chosen()) }
-                        option("Detalles") { act(Op.INFO) }
-                        if (one != null) option("Renombrar") { act(Op.RENAME) }
-                        if (one != null && !Files.isDirectory(one)) option("Abrir con") { openWith(context, one) }
-                        option("Comprimir") { act(Op.ZIP) }
-                    }
-                }
-            }
+        if (selecting) ActionBar(m, { chosen() }, act = { act(it) }) {
+            val shareable = chosen().filter { !Files.isDirectory(it) }
+            if (shareable.isNotEmpty()) share(context, shareable)
         }
     }
     Actions(m)

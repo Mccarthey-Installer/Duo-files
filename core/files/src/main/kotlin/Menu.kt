@@ -1,8 +1,8 @@
 package app.duofiles.core.files
 
 enum class MenuItem(val label: String) {
-    OPEN("Abrir"), SHARE("Compartir"), DELETE("Eliminar"), MOVE("Mover al otro panel"),
-    COPY("Copiar al otro panel"), COMPRESS("Comprimir"),
+    OPEN("Abrir"), SHARE("Compartir"), DELETE("Eliminar"), MOVE("Mover"),
+    COPY("Copiar"), COMPRESS("Comprimir"),
     RENAME("Renombrar"), DUPLICATE("Duplicar"), EDIT("Editar"), INFO("Información"),
     RESTORE("Restaurar original"), OPEN_WITH("Abrir con…"), EXTRACT("Extraer"), SELECT_MORE("Seleccionar varios");
 

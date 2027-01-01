@@ -74,7 +74,7 @@ fun BrowserModel.showIncoming(file: Path) {
         p.scrollTo = file.name
     } else closeZip(p)
     p.selected = emptySet()
-    if (isBackupName(file.name)) action = Action(Op.MENU, listOf(file), file.parent, panels[1 - active].dir)
+    if (isBackupName(file.name)) p.selected = setOf(file)
     else if (file.ext == "apk") apkPrompt = file
     else openZip(p, file)
 }

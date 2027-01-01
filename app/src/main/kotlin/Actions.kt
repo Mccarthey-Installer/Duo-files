@@ -23,18 +23,11 @@ import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-enum class Op { MENU, OPEN_WITH, NEW_FOLDER, COPY, MOVE, RENAME, ZIP, EXTRACT, DELETE, INFO, RESTORE }
-data class Action(val op: Op, val items: List<Path>, val dir: Path, val other: Path)
+enum class Op { OPEN_WITH, NEW_FOLDER, COPY, MOVE, RENAME, ZIP, EXTRACT, DELETE, INFO, RESTORE }
+data class Action(val op: Op, val items: List<Path>, val dir: Path)
 
 val Panel.visibleSelection get() = entries.map { it.path }.filter { it in selected }
-fun BrowserModel.actionFor(op: Op) = panels[active].let { Action(op, it.visibleSelection, it.dir, panels[1 - active].dir) }
-
-private fun menuIcon(item: MenuItem) = when (item) {
-    MenuItem.OPEN -> "📂"; MenuItem.SHARE -> "📤"; MenuItem.DELETE -> "🗑️"; MenuItem.MOVE -> "➡️"
-    MenuItem.COPY -> "📋"; MenuItem.COMPRESS -> "🗜️"; MenuItem.RENAME -> "🔤"; MenuItem.DUPLICATE -> "🧬"
-    MenuItem.EDIT -> "✏️"; MenuItem.INFO -> "ℹ️"; MenuItem.RESTORE -> "🕘"; MenuItem.OPEN_WITH -> "↗️"
-    MenuItem.EXTRACT -> "📦"; MenuItem.SELECT_MORE -> "☑️"
-}
+fun BrowserModel.actionFor(op: Op) = panels[active].let { Action(op, it.visibleSelection, it.dir) }
 
 /** Las carpetas conservan su nombre entero ("v1.2"); a los archivos se les quita la extensión. */
 private fun defaultZipName(items: List<Path>): String {
@@ -82,56 +75,6 @@ fun Actions(m: BrowserModel) {
             confirmButton = { TextButton(onOk, enabled = enabled) { Text(ok) } })
 
     when (a.op) {
-        Op.MENU -> ModalBottomSheet(onDismissRequest = close,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-                val one = a.items.singleOrNull()
-                val targets = a.items.map {
-                    val dir = Files.isDirectory(it)
-                    val editable = one != null && !dir && !isBackupName(it.name) &&
-                        (kindOf(it) == Kind.TEXT || (kindOf(it) == null && looksLikeText(it)))
-                    MenuTarget(it.name, dir, editable)
-                }
-                fun choose(item: MenuItem) {
-                    when (item) {
-                        MenuItem.OPEN -> {
-                            val it = one!!
-                            m.opened(m.panels[m.active], it.name)
-                            if (Files.isDirectory(it)) { done(); m.open(m.panels[m.active], it) }
-                            else { done(); m.openFile(context, it) { m.openZip(m.panels[m.active], it) } }
-                        }
-                        // Con varios, primero se muestran todos; la selección se conserva si se vuelve atrás.
-                        MenuItem.SHARE -> if (one != null) { share(context, a.items); done() } else { m.sharing = a.items; close() }
-                        MenuItem.DELETE -> go(Op.DELETE)
-                        MenuItem.MOVE -> go(Op.MOVE)
-                        MenuItem.COPY -> go(Op.COPY)
-                        MenuItem.COMPRESS -> go(Op.ZIP)
-                        MenuItem.RENAME -> go(Op.RENAME)
-                        MenuItem.DUPLICATE -> { done(); m.run { a.items.forEach { m.ops.copy(it, it.parent, Conflict.KEEP_BOTH) } } }
-                        MenuItem.EDIT -> { m.opened(m.panels[m.active], one!!.name); done(); m.viewing = one }
-                        MenuItem.INFO -> go(Op.INFO)
-                        MenuItem.RESTORE -> go(Op.RESTORE)
-                        MenuItem.OPEN_WITH -> { openWith(context, one!!); done() }
-                        MenuItem.EXTRACT -> go(Op.EXTRACT)
-                        MenuItem.SELECT_MORE -> close()
-                    }
-                }
-                Text(one?.name ?: "${a.items.size} elementos", Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.titleMedium)
-                var previous: MenuItem? = null
-                menuFor(targets).forEach { item ->
-                    if (previous?.primary == true && !item.primary) HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                    previous = item
-                    val color = if (item == MenuItem.DELETE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                    Row(Modifier.fillMaxWidth().clickable { choose(item) }.heightIn(min = 48.dp).padding(horizontal = 24.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(menuIcon(item), Modifier.width(40.dp))
-                        Text(item.label, color = color, style = if (item.primary) MaterialTheme.typography.titleMedium
-                            else MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        }
         Op.RESTORE -> {
             val backup = a.items[0]
             val original = originalName(backup.name)!!
@@ -148,32 +91,24 @@ fun Actions(m: BrowserModel) {
         }
         Op.OPEN_WITH -> { LaunchedEffect(a) { openWith(context, a.items[0]); close() } }
         Op.COPY, Op.MOVE -> {
-            fun transfer(c: Conflict) {
+            val move = a.op == Op.MOVE
+            FolderPicker(m, a.dir, if (move) "Mover aquí" else "Copiar aquí", canPick = { to ->
+                a.items.none { Files.isDirectory(it) && to.startsWith(it) } && !(move && a.items.all { it.parent == to })
+            }, close) { to ->
                 done()
-                val receiver = m.panels[1 - m.active]
                 val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
-                m.run(after = { m.markArrived(receiver, a.other, arrived) }) {
-                    try { m.ops.transfer(a.items, a.other, a.op == Op.MOVE, c) { arrived.add(it) } }
+                // Al terminar se va a la carpeta de destino, con lo llegado en verde.
+                m.run(after = { m.reveal(to, arrived.toList()) }) {
+                    // Nunca reemplaza: si el nombre ya existe, quedan los dos.
+                    try { m.ops.transfer(a.items, to, move, Conflict.KEEP_BOTH) { arrived.add(it) } }
                     finally {
-                        if (a.op == Op.MOVE) a.items.forEach { from ->
+                        if (move) a.items.forEach { from ->
                             val name = if (from.name in arrived) from.name else arrived.singleOrNull().takeIf { a.items.size == 1 }
-                            if (name != null) m.followDownload(from, a.other.resolve(name))
+                            if (name != null) m.followDownload(from, to.resolve(name))
                         }
                     }
                 }
             }
-            AlertDialog(onDismissRequest = close,
-                title = { Text(if (a.op == Op.MOVE) "Mover al otro panel" else "Copiar al otro panel") },
-                text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Destino: ${a.other}\n\nSi ya existe un nombre, se aplica la opción que elijas.\n\n" +
-                        "Origen (${a.items.size}):\n\n" + pathList(a.items))
-                } },
-                confirmButton = { Column {
-                    TextButton({ transfer(Conflict.KEEP_BOTH) }) { Text("Conservar ambos") }
-                    TextButton({ transfer(Conflict.SKIP) }) { Text("Omitir") }
-                    TextButton({ transfer(Conflict.REPLACE) }) { Text("Reemplazar (guarda .bak)") }
-                    TextButton(close) { Text("Cancelar") }
-                } })
         }
         Op.RENAME -> {
             var name by remember { mutableStateOf(a.items[0].name) }
@@ -223,9 +158,9 @@ fun Actions(m: BrowserModel) {
             var protect by remember { mutableStateOf(false) }
             var password by remember { mutableStateOf("") }
             var confirmation by remember { mutableStateOf("") }
-            var toOther by remember { mutableStateOf(false) }
+            var folder by remember { mutableStateOf(a.dir) }
+            var picking by remember { mutableStateOf(false) }
             var replace by remember { mutableStateOf(false) }
-            val folder = if (toOther) a.other else a.dir
             val full = if (name.endsWith(".zip", true)) name else "$name.zip"
             val nameError = when {
                 !validFileName(name) -> "Android no admite estos signos: \\ / : * ? \" < > |"
@@ -251,7 +186,7 @@ fun Actions(m: BrowserModel) {
                     label = { Text("Nombre") }, maxLines = 6, isError = nameError != null)
                 if (nameError != null) Text(nameError, color = error, style = small)
                 else Text("Archivo de salida: $full", style = small)
-                TextButton({ toOther = !toOther; replace = false }) { Text("Guardar en: $folder (cambiar)") }
+                TextButton({ picking = true }) { Text("Guardar en: $folder (cambiar)") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(protect, { protect = it; password = ""; confirmation = "" }, enabled = withFiles == true,
                         colors = CheckboxDefaults.colors(checkedColor = SelectGreen, checkmarkColor = Color.White))
@@ -272,11 +207,12 @@ fun Actions(m: BrowserModel) {
                 if (replace) Text("Ya existe un archivo con ese nombre. Si lo reemplazás, el anterior se guarda como .bak.", color = error)
                 Text("\nSe van a comprimir (${a.items.size}):\n\n" + pathList(a.items), style = small)
             }
+            if (picking) FolderPicker(m, folder, "Guardar aquí", { true }, { picking = false }) { folder = it; picking = false; replace = false }
         }
         Op.EXTRACT -> {
             var password by remember { mutableStateOf("") }
-            var toOther by remember { mutableStateOf(false) }
-            val folder = if (toOther) a.other else a.dir
+            var folder by remember { mutableStateOf(a.dir) }
+            var picking by remember { mutableStateOf(false) }
             // null mientras se comprueba; la clave solo se pide si el ZIP la tiene.
             val locked by produceState<Boolean?>(null, a) {
                 value = withContext(Dispatchers.IO) { a.items.any { runCatching { zipEncrypted(it) }.getOrDefault(false) } }
@@ -285,9 +221,10 @@ fun Actions(m: BrowserModel) {
                 done(); m.run { a.items.forEach { extract(it, folder, password) { m.cancelled() } } }
             }) {
                 if (locked == true) PasswordField(password, { password = it }, "Contraseña")
-                TextButton({ toOther = !toOther }) { Text("Extraer en: $folder (cambiar)") }
+                TextButton({ picking = true }) { Text("Extraer en: $folder (cambiar)") }
                 Text(pathList(a.items), style = MaterialTheme.typography.bodySmall)
             }
+            if (picking) FolderPicker(m, folder, "Extraer aquí", { true }, { picking = false }) { folder = it; picking = false }
         }
         Op.INFO -> {
             val info by produceState("Calculando…", a) {
