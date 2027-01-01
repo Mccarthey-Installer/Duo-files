@@ -2,6 +2,8 @@ package app.duofiles.manager
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.content.pm.PackageManager
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,8 +86,23 @@ private fun frame(file: java.io.File): Bitmap? {
     } finally { retriever.release() }
 }
 
-private fun load(entry: Entry, side: Int): Bitmap? {
+/** El icono que trae el propio APK, esté instalado o no. */
+@Suppress("DEPRECATION")
+private fun appIcon(packages: PackageManager, file: java.io.File, side: Int): Bitmap? {
+    val app = packages.getPackageArchiveInfo(file.path, 0)?.applicationInfo ?: return null
+    // Sin estas rutas Android buscaría los recursos fuera del APK y daría el icono genérico.
+    app.sourceDir = file.path
+    app.publicSourceDir = file.path
+    val drawable = app.loadIcon(packages)
+    val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+    drawable.setBounds(0, 0, side, side)
+    drawable.draw(Canvas(bitmap))
+    return bitmap
+}
+
+private fun load(entry: Entry, side: Int, packages: PackageManager): Bitmap? {
     val file = entry.path.toFile()
+    if (entry.path.ext == "apk") return appIcon(packages, file, side)
     val source = when (entry.path.ext) {
         in audioExtensions -> albumArt(file, side)
         in videos -> frame(file)
@@ -93,22 +111,27 @@ private fun load(entry: Entry, side: Int): Bitmap? {
     return source?.let { square(it, side) }
 }
 
-/** Miniatura real de imágenes, vídeos y carátulas de música; icono para lo demás. */
+/** Miniatura real de imágenes, vídeos, carátulas de música e iconos de APK; icono genérico para lo demás. */
 @Composable
 fun Thumbnail(entry: Entry, modifier: Modifier = Modifier.size(44.dp), side: Int = SIDE) {
-    val visual = !entry.isDirectory && (kindOf(entry.path) == Kind.IMAGE || entry.path.ext in videos || entry.path.ext in audioExtensions)
+    val app = entry.path.ext == "apk"
+    val packages = LocalContext.current.packageManager
+    val visual = !entry.isDirectory && (app || kindOf(entry.path) == Kind.IMAGE || entry.path.ext in videos || entry.path.ext in audioExtensions)
     val key = "${entry.path}|${entry.modified}|${entry.size}|$side"
     val bitmap by produceState<Bitmap?>(cache.get(key), key) {
         value = cache.get(key)
         if (value == null && visual && key !in withoutArt) value = slots.withPermit {
             withContext(Dispatchers.IO) {
-                runCatching { load(entry, side) }.getOrNull().also { if (it == null) withoutArt.add(key) else cache.put(key, it) }
+                runCatching { load(entry, side, packages) }.getOrNull().also { if (it == null) withoutArt.add(key) else cache.put(key, it) }
             }
         }
     }
     Box(modifier, Alignment.Center) {
         val image = bitmap
-        if (image != null) {
+        if (image != null && app) {
+            // El icono de una app se muestra entero, con su propia forma.
+            Image(image.asImageBitmap(), null, Modifier.fillMaxSize().padding(if (side > SIDE) 16.dp else 2.dp), contentScale = ContentScale.Fit)
+        } else if (image != null) {
             Image(image.asImageBitmap(), null, Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
             if (entry.path.ext in videos) Text("▶", color = androidx.compose.ui.graphics.Color.White, fontSize = 22.sp)
         } else if (!entry.isDirectory && entry.path.ext in setOf("zip", "rar"))

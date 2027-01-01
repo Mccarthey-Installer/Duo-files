@@ -1,5 +1,5 @@
 # Dúo Files
-Gestor de archivos para Android con doble panel. Versión 0.3.5 (en desarrollo).
+Gestor de archivos para Android con doble panel. Versión 0.3.6 (en desarrollo).
 
 ## Copias de seguridad (.bak)
 Antes de guardar en el editor o de reemplazar (copiar, mover o comprimir) se conserva lo anterior:
