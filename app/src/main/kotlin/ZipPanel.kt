@@ -34,6 +34,9 @@ class ZipView(val file: Path, val password: String, val items: List<ZipItem>,
     var opening: Job? = null
 }
 
+/** Origen de un archivo temporal extraído de un ZIP para poder guardar de vuelta. */
+data class ZipEditOrigin(val zipFile: Path, val entryPath: String, val password: String)
+
 class ZipPrompt(val panel: Panel, val file: Path, val parent: ZipView? = null)
 
 private fun BrowserModel.enter(p: Panel, file: Path, password: String, parent: ZipView?) {
@@ -62,7 +65,10 @@ fun BrowserModel.closeZip(p: Panel) {
     if (p.zip == null) return
     p.zip = null
     // Las copias temporales pueden venir de un ZIP cifrado: no se dejan en el teléfono.
-    if (panels.none { it.zip != null }) zipCache.deleteRecursively()
+    if (panels.none { it.zip != null }) {
+        zipOrigins.clear()
+        zipCache.deleteRecursively()
+    }
 }
 
 fun BrowserModel.zipUp(p: Panel) {
@@ -122,7 +128,12 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
             }
             // Si mientras tanto se salió de esa carpeta o se abrió otra cosa, no se interrumpe.
             if (panel.zip !== zip || zip.inner != item.parent || m.viewing != null || m.searching) return@launch
-            result.onSuccess { file -> m.openFile(context, file) { m.openZip(panel, file, zip) } }.onFailure { m.message = it.message ?: it.toString() }
+            result.onSuccess { file ->
+                if (!item.isDirectory) {
+                    m.zipOrigins[file] = ZipEditOrigin(zip.file, item.path, zip.password)
+                }
+                m.openFile(context, file) { m.openZip(panel, file, zip) }
+            }.onFailure { m.message = it.message ?: it.toString() }
         }
     }
 

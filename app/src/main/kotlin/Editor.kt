@@ -118,7 +118,7 @@ fun FileTitle(name: String) {
 }
 
 @Composable
-fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit) {
+fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEditOrigin? = null, close: () -> Unit) {
     val context = LocalContext.current
     val loaded = remember(path) { runCatching { read(path) } }
     var saved by remember(path) { mutableStateOf(loaded.getOrDefault("")) }
@@ -178,14 +178,36 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, close: () -> Unit)
                 TextButton({ editor.redo() }, Modifier.width(40.dp), contentPadding = PaddingValues(0.dp)) { Text("↷", fontSize = 26.sp) }
                 TextButton({
                     val value = editor.text.toString()
+                    val bytes = value.toByteArray()
                     val result = runCatching {
-                        // Con exportTo se edita una copia temporal: el original queda intacto y no necesita .bak.
-                        if (exportTo == null) saveWithBackup(path, value.toByteArray())
-                        else { Files.write(path, value.toByteArray()); FileOps().copy(path, exportTo, Conflict.KEEP_BOTH); null }
+                        when {
+                            // Archivo normal: respaldo .bak y guarda en el mismo sitio.
+                            zipOrigin == null && exportTo == null -> saveWithBackup(path, bytes)
+                            // Extraído de un ZIP: actualiza el ZIP original (el anterior queda .zip.bak).
+                            zipOrigin != null -> {
+                                Files.write(path, bytes)
+                                updateZipEntry(zipOrigin.zipFile, zipOrigin.entryPath, path, zipOrigin.password)
+                            }
+                            // Copia temporal sin origen de ZIP (p. ej. Incoming): exportar a Descargas.
+                            else -> {
+                                Files.write(path, bytes)
+                                FileOps().copy(path, exportTo!!, Conflict.KEEP_BOTH)
+                                null
+                            }
+                        }
                     }
                     if (result.isSuccess) saved = value
-                    val done = if (exportTo != null) "Copia guardada en Descargas"
-                        else (result.getOrNull() as? Path)?.let { "Guardado. Versión anterior en ${it.fileName}" } ?: "Guardado"
+                    val bak = result.getOrNull() as? Path
+                    val done = when {
+                        zipOrigin != null -> when {
+                            bak != null && isBackupName(bak.fileName.toString()) ->
+                                "ZIP actualizado. Versión anterior en ${bak.fileName}"
+                            else -> "ZIP actualizado"
+                        }
+                        exportTo != null -> "Copia guardada en Descargas"
+                        bak != null -> "Guardado. Versión anterior en ${bak.fileName}"
+                        else -> "Guardado"
+                    }
                     Toast.makeText(context, result.exceptionOrNull()?.message ?: done, Toast.LENGTH_SHORT).show()
                 }) { Text("Guardar") }
             }

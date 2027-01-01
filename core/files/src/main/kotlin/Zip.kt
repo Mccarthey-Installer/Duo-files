@@ -1,5 +1,6 @@
 package app.duofiles.core.files
 
+import java.io.IOException
 import java.nio.file.*
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.io.outputstream.ZipOutputStream
@@ -120,4 +121,93 @@ fun extract(zip: Path, destDir: Path, password: String = "", cancelled: () -> Bo
         throw java.io.IOException(if (e.type == net.lingala.zip4j.exception.ZipException.Type.WRONG_PASSWORD)
             "Clave incorrecta" else "No se pudo extraer: ${e.message}")
     } finally { if (Files.exists(temp)) FileOps().delete(temp) }
+}
+
+/**
+ * Reemplaza un archivo dentro del ZIP por el contenido de [newFile] y publica el resultado
+ * en el mismo lugar del ZIP original (el anterior queda como .bak).
+ * Si el ZIP estaba cifrado, se mantiene la contraseña.
+ */
+fun updateZipEntry(zip: Path, entryPath: String, newFile: Path, password: String = "",
+                   cancelled: () -> Boolean = { false }): Path {
+    require(Files.isRegularFile(zip)) { "No es un archivo ZIP" }
+    require(Files.isRegularFile(newFile)) { "El contenido nuevo no es un archivo" }
+    val entry = entryPath.trim('/').replace('\\', '/')
+    require(entry.isNotEmpty() && ".." !in entry.split('/')) { "Ruta de entrada no válida" }
+
+    val outDir = zip.parent.toRealPath()
+    val temp = Files.createTempFile(outDir, ".duo-", ".tmp")
+    try {
+        val pwd = password.takeIf { it.isNotEmpty() }?.toCharArray()
+        ZipFile(zip.toFile(), pwd).use { source ->
+            if (!source.isValidZipFile) throw IOException("El ZIP está dañado o no es un ZIP")
+            val headers = source.fileHeaders
+            val found = headers.any { !it.isDirectory && it.fileName.trimEnd('/') == entry }
+            require(found) { "No se encontró dentro del ZIP: $entry" }
+
+            ZipOutputStream(Files.newOutputStream(temp), pwd).use { out ->
+                val buffer = ByteArray(64 * 1024)
+                fun check() { if (cancelled()) throw Cancelled() }
+                for (header in headers) {
+                    check()
+                    val name = header.fileName.trimEnd('/')
+                    if (header.isDirectory) {
+                        val params = ZipParameters().apply {
+                            fileNameInZip = if (header.fileName.endsWith("/")) header.fileName else "$name/"
+                            compressionMethod = CompressionMethod.STORE
+                            entrySize = 0
+                            lastModifiedFileTime = header.lastModifiedTimeEpoch
+                        }
+                        out.putNextEntry(params)
+                        out.closeEntry()
+                        continue
+                    }
+                    if (name == entry) {
+                        // Sustituir por el nuevo contenido
+                        val params = ZipParameters().apply {
+                            fileNameInZip = entry
+                            lastModifiedFileTime = System.currentTimeMillis()
+                            if (pwd != null) {
+                                isEncryptFiles = true
+                                encryptionMethod = EncryptionMethod.AES
+                            }
+                        }
+                        out.putNextEntry(params)
+                        Files.newInputStream(newFile).use { input ->
+                            while (true) {
+                                check()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                out.write(buffer, 0, n)
+                            }
+                        }
+                        out.closeEntry()
+                    } else {
+                        val params = ZipParameters().apply {
+                            fileNameInZip = header.fileName
+                            lastModifiedFileTime = header.lastModifiedTimeEpoch
+                            if (header.isEncrypted && pwd != null) {
+                                isEncryptFiles = true
+                                encryptionMethod = EncryptionMethod.AES
+                            }
+                        }
+                        out.putNextEntry(params)
+                        source.getInputStream(header).use { input ->
+                            while (true) {
+                                check()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                out.write(buffer, 0, n)
+                            }
+                        }
+                        out.closeEntry()
+                    }
+                }
+            }
+        }
+        if (password.isNotEmpty()) verifyEncrypted(temp, password, cancelled)
+        return publishKeepingBackup(temp, zip) ?: zip
+    } finally {
+        Files.deleteIfExists(temp)
+    }
 }

@@ -94,14 +94,16 @@ fun saveWithBackup(path: Path, bytes: ByteArray): Path? {
 /**
  * Pone temp en el lugar de target. Lo que hubiera en target (archivo o carpeta)
  * queda como .bak, salvo que sea un archivo idéntico. Si falla, target no cambia.
+ * Devuelve el .bak creado, o null si no hizo falta (no existía o era idéntico).
  */
-internal fun publishKeepingBackup(temp: Path, target: Path) {
-    if (!exists(target)) { Files.move(temp, target); return }
-    if (sameContent(temp, target)) { Files.move(temp, target, REPLACE_EXISTING); return }
+internal fun publishKeepingBackup(temp: Path, target: Path): Path? {
+    if (!exists(target)) { Files.move(temp, target); return null }
+    if (sameContent(temp, target)) { Files.move(temp, target, REPLACE_EXISTING); return null }
     val backup = nextBackupPath(target)
     Files.move(target, backup)
     try { Files.move(temp, target) }
     catch (e: IOException) { Files.move(backup, target); throw e }
+    return backup
 }
 
 /**

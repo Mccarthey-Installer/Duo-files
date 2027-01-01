@@ -90,6 +90,8 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     var zipPrompt by mutableStateOf<ZipPrompt?>(null)
     var apkPrompt by mutableStateOf<Path?>(null)
     val zipCache: java.io.File = java.io.File(app.cacheDir, "incoming/zip")
+    /** Archivos temporales extraídos de un ZIP → origen para guardar de vuelta. */
+    val zipOrigins = mutableMapOf<Path, ZipEditOrigin>()
     var indexing by mutableStateOf(false)
     private var indexJob: Job? = null
     private val cancel = AtomicBoolean()
@@ -244,9 +246,18 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     // Al volver a la app se releen las carpetas (ya no hay botón de actualizar).
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(focused) { if (focused) { FolderSizes.invalidate(); m.refresh(); m.recordDownloads() } }
-    if (viewing != null) { val temporary = viewing.startsWith(m.zipCache.toPath())
-        Viewer(viewing, dark, order = m.viewingOrder, exportTo = if (temporary) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath() else null,
-            deleted = { gone -> m.removed(gone) }) { m.viewing = null; m.viewingOrder = null; FolderSizes.invalidate(); m.refresh() }; return }
+    if (viewing != null) {
+        val origin = m.zipOrigins[viewing]
+        val temporary = origin == null && viewing.startsWith(m.zipCache.toPath())
+        Viewer(viewing, dark, order = m.viewingOrder,
+            exportTo = if (temporary) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).toPath() else null,
+            zipOrigin = origin,
+            deleted = { gone -> m.removed(gone) }) {
+            m.viewing = null; m.viewingOrder = null; m.zipOrigins.remove(viewing)
+            FolderSizes.invalidate(); m.refresh()
+        }
+        return
+    }
     // Va después del visor para no cerrar un editor con cambios sin guardar.
     val incoming = Incoming.file
     LaunchedEffect(incoming) { if (incoming != null) { Incoming.file = null; m.showIncoming(incoming) } }
@@ -264,7 +275,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
             m.panels.forEachIndexed { i, panel ->
                 val zip = panel.zip
                 if (!single || i == m.active) if (zip != null) ZipPanel(m, panel, zip, i == m.active, Modifier.weight(1f)) { m.active = i }
-                else PanelView(panel, i == m.active, Modifier.weight(1f),
+                else PanelView(panel, i == m.active, single, Modifier.weight(1f),
                     up = { m.active = i; if (panel.dir != m.root) m.open(panel, panel.dir.parent) },
                     back = { m.active = i; m.back(panel) },
                     tap = { e ->
@@ -275,7 +286,8 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         else if (isBackupName(e.path.name)) m.action = Action(Op.MENU, listOf(e.path), panel.dir, m.panels[1 - i].dir)
                         else m.openFile(context, e.path) { m.openZip(panel, e.path) }
                     },
-                    hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path); if (!m.busy) m.action = m.actionFor(Op.MENU) })
+                    hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path); if (!m.busy) m.action = m.actionFor(Op.MENU) },
+                    onToggle = { e -> m.active = i; panel.selected = panel.selected.toggle(e.path) })
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -314,14 +326,34 @@ private fun ToolbarIcon(icon: Int, label: String, enabled: Boolean = true, onCli
 
 
 @Composable
-private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () -> Unit, back: () -> Unit, tap: (Entry) -> Unit, hold: (Entry) -> Unit) {
+private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: Modifier,
+                      up: () -> Unit, back: () -> Unit, tap: (Entry) -> Unit, hold: (Entry) -> Unit,
+                      onToggle: (Entry) -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     val green = if (colors.surface.luminance() < 0.5f) Color(0xFF6EDC82) else Color(0xFF146C2E)
+    val folders = panel.entries.count { it.isDirectory }
+    val files = panel.entries.size - folders
+    val audio = panel.entries.count { !it.isDirectory && it.path.ext in audioExtensions }
     Column(modifier.fillMaxHeight().padding(2.dp).border(1.dp, if (active) colors.primary else colors.outlineVariant)) {
         Row(Modifier.fillMaxWidth().background(if (active) colors.primaryContainer else colors.surfaceVariant)) {
             Text("‹", Modifier.clickable(onClick = back).padding(12.dp), style = MaterialTheme.typography.titleLarge)
             Text("↑ ${panel.dir}", Modifier.weight(1f).clickable(onClick = up).padding(8.dp),
                 style = MaterialTheme.typography.labelMedium)
+        }
+        // Contador solo en modo un panel.
+        if (single && panel.loaded == panel.dir) {
+            val summary = buildString {
+                if (folders > 0) append("$folders carpeta${if (folders == 1) "" else "s"}")
+                if (folders > 0 && files > 0) append(" · ")
+                if (files > 0) {
+                    append("$files archivo${if (files == 1) "" else "s"}")
+                    if (audio > 0 && audio == files) append(" (canciones)")
+                    else if (audio > 0) append(" · $audio canción${if (audio == 1) "" else "es"}")
+                }
+                if (isEmpty()) append("Vacío")
+            }
+            Text(summary, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         }
         // Espera a que la lista ya incluya lo creado.
         LaunchedEffect(panel.scrollTo, panel.entries) {
@@ -339,6 +371,12 @@ private fun PanelView(panel: Panel, active: Boolean, modifier: Modifier, up: () 
                         val tint = if (e.path.name in panel.arrived) green else Color.Unspecified
                         Text(e.path.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium, color = tint)
                         Details(e, tint)
+                    }
+                    // Casillas siempre visibles en modo un panel.
+                    if (single) {
+                        Box(Modifier.clickable { onToggle(e) }) {
+                            SelectCircle(e.path in panel.selected)
+                        }
                     }
                 }
             }

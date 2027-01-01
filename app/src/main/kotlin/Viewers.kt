@@ -56,11 +56,12 @@ import kotlinx.coroutines.withContext
 private fun isVisual(p: Path) = kindOf(p) == Kind.IMAGE || p.ext in setOf("mp4", "mkv", "webm", "3gp", "mov")
 
 @Composable
-fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, deleted: (Path) -> Unit = {}, immersive: Boolean = true, order: List<Path>? = null, close: () -> Unit) {
+fun Viewer(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEditOrigin? = null,
+           deleted: (Path) -> Unit = {}, immersive: Boolean = true, order: List<Path>? = null, close: () -> Unit) {
     val kind = remember(path) { kindOf(path) ?: if (looksLikeText(path)) Kind.TEXT else null }
-    if (kind == Kind.TEXT) { Editor(path, dark, exportTo, close); return }
+    if (kind == Kind.TEXT) { Editor(path, dark, exportTo, zipOrigin, close); return }
     BackHandler(onBack = close)
-    val canDelete = exportTo == null
+    val canDelete = exportTo == null && zipOrigin == null
     if (isVisual(path)) { Gallery(path, order, canDelete, immersive, deleted, close); return }
     val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
