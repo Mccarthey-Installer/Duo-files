@@ -71,10 +71,6 @@ fun ZipSelectionBar(m: BrowserModel, panel: Panel, zip: ZipView) {
         m.take(zip, items, to, move) { m.showArrived(receiver, to, it) }
     }
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ zip.selected = emptySet() }) { Text("✕ ${items.size}") }
-        TextButton({ zip.selected = children.map { it.path }.toSet() }) { Text("Seleccionar todo") }
-    }
     Franja(move = { send(true) }, copy = { send(false) },
         share = {
             if (items.any { it.isDirectory }) m.message = "Las carpetas no se pueden compartir. Extraelas primero."

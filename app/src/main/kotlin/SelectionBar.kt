@@ -31,3 +31,18 @@ fun BarAction(icon: Int, label: String, onClick: () -> Unit) =
         Icon(painterResource(icon), null, Modifier.size(26.dp))
         Text(label, style = MaterialTheme.typography.labelMedium)
     }
+
+/**
+ * El único encabezado de selección (buscador, «Reciente», paneles y ZIP): «Cancelar» a la izquierda;
+ * «Todo» y el conteo a la derecha. «Todo» marca todo y, si ya estaba todo, lo desmarca.
+ */
+@Composable
+fun <T> SelectionHeader(selected: Set<T>, every: () -> Set<T>, count: Int = selected.size, note: String = "", set: (Set<T>) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton({ set(emptySet()) }) { Text("Cancelar") }
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ val all = every(); set(if (selected.containsAll(all)) emptySet() else all) }) { Text("Todo") }
+            Text("Se seleccionó $count$note", Modifier.weight(1f, fill = false).padding(end = 12.dp))
+        }
+    }
+}

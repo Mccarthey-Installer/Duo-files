@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -79,7 +80,8 @@ fun SearchScreen(m: BrowserModel) {
         val query = m.query; val index = m.index; val type = activeFilter(query, m.filter)
         value = withContext(Dispatchers.Default) {
             val shown = m.visible(index, m.searchBase)
-            if (m.recents && query.isEmpty() && type == null) Results(files = shown.sortedByDescending { it.modified }, total = shown.size)
+            // «Reciente» sin texto ni categoría: el historial. Lo demás es el buscador principal.
+            if (m.recents) Results(files = shown.sortedByDescending { it.modified }, total = shown.size)
             // «Carpetas» es lo mismo que se ve al entrar al almacenamiento interno.
             else if (type == SearchFilter.FOLDERS) {
                 val inside = withContext(Dispatchers.IO) { runCatching { m.visible(m.ops.list(m.root), m.root) }.getOrDefault(emptyList()) }
@@ -102,8 +104,12 @@ fun SearchScreen(m: BrowserModel) {
     fun all(): List<Path> = (if (grouped()) opened()?.files ?: m.results.groups.flatMap { it.files }
         else m.results.folders + m.results.files).map { it.path }
     fun folderName(dir: Path) = if (dir == m.root) "Almacenamiento interno" else dir.name
+    // «Reciente» nunca abre el teclado solo: al entrar o volver a él se suelta el campo.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(Unit) { if (m.recents) focus.clearFocus() }
     fun back() {
-        if (opened() != null) { m.group = null; m.picked = emptySet() } else m.closeSearch()
+        if (opened() != null) { m.group = null; m.picked = emptySet() }
+        else if (m.fromRecents) { focus.clearFocus(); m.openRecents() } else m.closeSearch()
     }
     fun chosen(): List<Path> = m.picked.let { marked -> all().filter { it in marked } }
     fun toggle(path: Path) { m.picked = m.picked.toggle(path) }
@@ -161,8 +167,7 @@ fun SearchScreen(m: BrowserModel) {
         val browsing = !m.recents && activeFilter(m.query, m.filter) == SearchFilter.FOLDERS
         val touch = Modifier.fillMaxWidth().background(shade).combinedClickable(
             onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() },
-            // Como en un panel: mantener presionado marca y nunca desmarca.
-            onLongClick = { if (!m.recents || key !in m.picked) toggle(key) })
+            onLongClick = { toggle(key) })
         val (mode, large) = view()
         // Píxeles de la miniatura según el tamaño en pantalla.
         val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
@@ -227,28 +232,24 @@ fun SearchScreen(m: BrowserModel) {
         ProgressLine(m)
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton({ back() }) { Text("←") }
-            SearchField(m.query, { m.query = it; m.group = null }, Modifier.weight(1f).then(autoKeyboard(m.focusSearch) { m.focusSearch = false }),
+            SearchField(m.query, { m.searchAs(it, m.filter) }, Modifier.weight(1f).then(autoKeyboard(m.focusSearch) { m.focusSearch = false }),
                 leading = { Icon(painterResource(R.drawable.ic_search), "Buscar", Modifier.size(20.dp)) },
-                trailing = { if (m.query.isNotEmpty()) Text("✕", Modifier.clickable { m.query = ""; m.group = null }.padding(8.dp)) })
+                trailing = { if (m.query.isNotEmpty()) Text("✕", Modifier.clickable { m.searchAs("", m.filter) }.padding(8.dp)) })
             IconButton({ choosing = true }) { Icon(painterResource(R.drawable.ic_view_list), "Ver como") }
         }
         // Alto justo para las categorías, pegadas al buscador: el espacio es para el contenido.
         Row(Modifier.height(40.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
-            SearchFilter.entries.filter { !m.recents || it != SearchFilter.FOLDERS }.forEach { type ->
+            SearchFilter.entries.forEach { type ->
                 // Con texto escrito ninguna queda marcada; tocar una borra el texto y la muestra.
                 FilterChip(activeFilter(m.query, m.filter) == type, {
-                    m.group = null; m.albumsState = LazyGridState()
-                    if (m.query.isNotEmpty()) { m.query = ""; m.filter = type }
-                    else m.filter = if (m.filter == type) null else type
+                    m.albumsState = LazyGridState()
+                    m.searchAs("", if (m.query.isEmpty() && m.filter == type) null else type)
                 }, { Text(type.label) })
             }
         }
-        if (selecting && !m.recents) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ val every = all().toSet(); m.picked = if (m.picked.containsAll(every)) emptySet() else every }) { Text("Todo") }
-            Text("Se seleccionó ${m.picked.size}" + if (!albums) "" else
-                " · carpetas: ${results.groups.count { g -> g.files.any { it.path in m.picked } }}", Modifier.weight(1f))
-            TextButton({ m.picked = emptySet() }) { Text("Cancelar") }
-        } else if (m.recents) {
+        if (selecting) SelectionHeader(m.picked, { all().toSet() }, note = if (!albums) "" else
+            " · carpetas: ${results.groups.count { g -> g.files.any { it.path in m.picked } }}") { m.picked = it }
+        else if (m.recents) {
             // Sin título ni contador, para que se vea más contenido: solo avisa si no hay nada que listar.
             if (results.files.isEmpty()) Text(
                 if (m.indexing) "Buscando…" else if (m.index.isEmpty()) "Todavía no se detectaron descargas" else "Sin resultados",
@@ -273,10 +274,6 @@ fun SearchScreen(m: BrowserModel) {
             }
             FastScrollbar(scroll)
             }
-        }
-        if (selecting && m.recents) Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ m.picked = emptySet() }) { Text("✕ ${m.picked.size}") }
-            TextButton({ m.picked = all().toSet() }) { Text("Seleccionar todo") }
         }
         if (selecting) ActionBar(m, { chosen() }, act = { act(it) }) {
             val shareable = chosen().filter { !Files.isDirectory(it) }

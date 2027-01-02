@@ -150,7 +150,23 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Se llegó al buscador principal escribiendo o tocando una categoría desde «Reciente». */
+    var fromRecents = false
+    /**
+     * «Reciente» solo es el historial. Escribir o elegir categoría usa el buscador principal
+     * (todo el almacenamiento); al borrar y quitar la categoría vuelve el historial.
+     */
+    fun searchAs(text: String, type: SearchFilter?) {
+        val plain = text.isEmpty() && type == null
+        if (recents && !plain) {
+            search(root); fromRecents = true; picked = emptySet()
+            viewModelScope.launch { gridState.scrollToItem(0) }
+        } else if (fromRecents && plain) openRecents()
+        query = text; filter = type; group = null
+    }
+
     fun openRecents() {
+        fromRecents = false; picked = emptySet()
         searchBase = root
         indexJob?.cancel(); index = recent; results = Results(files = recent); group = null; filter = null; query = ""
         showGone = false; focusSearch = false; indexing = recent.isEmpty(); recents = true; searching = true
@@ -195,7 +211,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     fun followDownload(from: Path, to: Path) { runCatching { downloads.relocate(from, to) } }
 
     fun search(from: Path) {
-        recents = false; searchBase = from
+        fromRecents = false; recents = false; searchBase = from
         indexJob?.cancel(); index = emptyList(); results = Results(); indexing = true; searching = true
         group = null; albumsState = LazyGridState()
         indexJob = viewModelScope.launch {
@@ -208,7 +224,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
             indexing = false
         }
     }
-    fun closeSearch() { indexJob?.cancel(); searching = false; recents = false; query = ""; filter = null; picked = emptySet(); index = emptyList(); results = Results(); group = null }
+    fun closeSearch() { indexJob?.cancel(); searching = false; recents = false; fromRecents = false; query = ""; filter = null; picked = emptySet(); index = emptyList(); results = Results(); group = null }
 
     fun markArrived(p: Panel, dir: Path, names: Collection<String>) {
         if (p.dir == dir) p.arrived = p.arrived.union(names)
@@ -408,6 +424,13 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     }
     Column(Modifier.fillMaxSize()) {
         ProgressLine(m)
+        val marked = p.zip?.takeIf { it.selected.isNotEmpty() }
+        // El encabezado de selección va arriba, para el panel activo.
+        if (marked != null) {
+            val children = zipChildren(marked.items, marked.inner).map { it.path }.toSet()
+            SelectionHeader(marked.selected, { children }, count = children.count { it in marked.selected }) { marked.selected = it }
+        } else if (p.selected.isNotEmpty())
+            SelectionHeader(p.selected, { p.entries.map { it.path }.toSet() }, count = p.visibleSelection.size) { p.selected = it }
         Row(Modifier.weight(1f)) {
             m.panels.forEachIndexed { i, panel ->
                 val zip = panel.zip
@@ -429,7 +452,6 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                     hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path) })
             }
         }
-        val marked = p.zip?.takeIf { it.selected.isNotEmpty() }
         if (marked != null) ZipSelectionBar(m, p, marked)
         else if (p.selected.isEmpty())
             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -440,10 +462,6 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                 TextButton({ m.openRecents() }) { Text("Reciente") }
             }
         else {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                TextButton({ p.selected = emptySet() }) { Text("✕ ${p.visibleSelection.size}") }
-                TextButton({ p.selected = p.entries.map { it.path }.toSet() }) { Text("Seleccionar todo") }
-            }
             ActionBar(m, { p.visibleSelection }, act = { if (m.free()) m.action = m.actionFor(it)
             }) {
                 val items = p.visibleSelection

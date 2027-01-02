@@ -1,5 +1,5 @@
 # Dúo Files
-Gestor de archivos para Android con doble panel. Versión 0.3.43 (en desarrollo).
+Gestor de archivos para Android con doble panel. Versión 0.3.46 (en desarrollo).
 
 ## Eliminar y abrir
 Eliminar intenta con todo lo seleccionado, comprueba en disco y lista lo que no se pudo borrar y el motivo.
