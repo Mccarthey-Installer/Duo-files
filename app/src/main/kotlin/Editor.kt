@@ -357,10 +357,10 @@ fun Editor(path: Path, dark: Boolean, exportTo: Path? = null, zipOrigin: ZipEdit
                 }) { Text("Guardar") }
             }
         }
-        if (searching) Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(query, { find(it) }, Modifier.weight(1f).then(autoKeyboard()), singleLine = true,
-                placeholder = { Text("Buscar en el archivo") },
-                suffix = { Text(count, style = MaterialTheme.typography.labelMedium) },
+        if (searching) Row(Modifier.padding(horizontal = 8.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            SearchField(query, { find(it) }, Modifier.weight(1f).then(autoKeyboard()),
+                placeholder = "Buscar en el archivo",
+                trailing = { Text(count, style = MaterialTheme.typography.labelMedium) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { move(true) }))
             TextButton({ move(false) }, Modifier.width(44.dp), contentPadding = PaddingValues(0.dp)) { Text("↑", fontSize = 22.sp) }

@@ -3,6 +3,7 @@ package app.duofiles.manager
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -224,11 +225,11 @@ fun SearchScreen(m: BrowserModel) {
 
     Column(Modifier.fillMaxSize()) {
         ProgressLine(m)
-        Row {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton({ back() }) { Text("←") }
-            OutlinedTextField(m.query, { m.query = it; m.group = null }, Modifier.weight(1f).then(autoKeyboard(m.focusSearch) { m.focusSearch = false }), singleLine = true,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_search), "Buscar") },
-                trailingIcon = { if (m.query.isNotEmpty()) TextButton({ m.query = ""; m.group = null }) { Text("✕") } })
+            SearchField(m.query, { m.query = it; m.group = null }, Modifier.weight(1f).then(autoKeyboard(m.focusSearch) { m.focusSearch = false }),
+                leading = { Icon(painterResource(R.drawable.ic_search), "Buscar", Modifier.size(20.dp)) },
+                trailing = { if (m.query.isNotEmpty()) Text("✕", Modifier.clickable { m.query = ""; m.group = null }.padding(8.dp)) })
             IconButton({ choosing = true }) { Icon(painterResource(R.drawable.ic_view_list), "Ver como") }
         }
         if (m.recents) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -236,11 +237,9 @@ fun SearchScreen(m: BrowserModel) {
             if (m.gone.isNotEmpty()) TextButton({ m.showGone = !m.showGone; m.picked = emptySet() }) {
                 Text(if (m.showGone) "Ver descargas" else "No disponibles (${m.gone.size})")
             }
-        } else Row {
-            TextButton({ m.search(panel.dir) }) { Text("En esta carpeta") }
-            TextButton({ m.search(m.root) }) { Text("En todo el almacenamiento") }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
+        // Alto justo para las categorías, pegadas al buscador: el espacio es para el contenido.
+        Row(Modifier.height(40.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
             SearchFilter.entries.filter { !m.recents || it != SearchFilter.FOLDERS }.forEach { type ->
                 // Con texto escrito ninguna queda marcada; tocar una borra el texto y la muestra.
                 FilterChip(activeFilter(m.query, m.filter) == type, {

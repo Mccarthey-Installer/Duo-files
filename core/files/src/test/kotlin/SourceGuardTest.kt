@@ -18,6 +18,14 @@ class SourceGuardTest {
         assertEquals(emptyList<String>(), found)
     }
 
+    @Test fun losBuscadoresSonDelgadosYSinBotonesDeAlcance() {
+        val dir = listOf("../../app/src/main/kotlin", "app/src/main/kotlin").map { Paths.get(it) }.first { Files.isDirectory(it) }
+        val screen = Files.readString(dir.resolve("SearchScreen.kt"))
+        assertFalse("En esta carpeta" in screen || "En todo el almacenamiento" in screen)
+        assertTrue("SearchField(m.query" in screen)
+        assertTrue("SearchField(query" in Files.readString(dir.resolve("Editor.kt")))
+    }
+
     @Test fun zipDeCarpetasDistintasNoPierdeArchivos() {
         val root = Files.createTempDirectory("dup")
         val a = Files.writeString(Files.createDirectories(root.resolve("a")).resolve("icono.png"), "uno")
