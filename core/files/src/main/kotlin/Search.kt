@@ -83,3 +83,7 @@ fun usesDocIcon(name: String): Boolean = name.substringAfterLast('.', "").lowerc
 /** Contador del buscador dentro de un archivo; [current] es -1 si no hay ninguna marcada. */
 fun matchLabel(current: Int, total: Int): String =
     if (total == 0) "Sin resultados" else if (current < 0) "$total" else "${current + 1}/$total"
+
+/** Oculto: él o alguna carpeta que lo contiene, a partir de [base], empieza con punto. */
+fun isHidden(path: Path, base: Path): Boolean =
+    (if (path.startsWith(base)) base.relativize(path) else path).any { it.toString().startsWith(".") }

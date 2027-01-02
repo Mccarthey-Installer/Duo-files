@@ -56,6 +56,9 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     val panels = listOf(Panel(root), Panel(root))
     var active by mutableStateOf(0)
     var busy by mutableStateOf(false)
+    /** De 0 a 1 mientras una operación tarda lo suficiente para mostrarlo; si no, null. */
+    var progress by mutableStateOf<Float?>(null)
+        private set
     /** Un solo panel: solo entonces se elige el destino en el explorador. */
     var single by mutableStateOf(false)
     /** El buscador, sus categorías y «Reciente» se comportan como un solo panel. */
@@ -103,6 +106,21 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     val ops = FileOps(cancelled = { cancel.get() })
     fun cancelled() = cancel.get()
 
+    private val ui = app.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
+    /** Casilla «Otros»: no mostrar lo que empieza con punto. */
+    var hideHidden by mutableStateOf(ui.getBoolean("hideHidden", true).also { FolderSizes.hideHidden = it })
+        private set
+    fun changeHidden(hide: Boolean) {
+        hideHidden = hide; FolderSizes.hideHidden = hide
+        ui.edit().putBoolean("hideHidden", hide).apply()
+        FolderSizes.invalidate(); refresh()
+    }
+    /** [entries] sin lo oculto, si así está elegido. */
+    fun visible(entries: List<Entry>, base: Path) = if (!hideHidden) entries else entries.filterNot { isHidden(it.path, base) }
+    /** Carpeta donde empezó la búsqueda: lo oculto se juzga a partir de ella. */
+    var searchBase: Path = root
+        private set
+
     init { zipCache.deleteRecursively(); refresh(); viewModelScope.launch { readHistory() } }
 
     fun open(p: Panel, dir: Path, record: Boolean = true) {
@@ -120,7 +138,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val dir = p.dir
             val marked = p.arrived
-            val result = withContext(Dispatchers.IO) { runCatching { ops.list(dir) } }
+            val result = withContext(Dispatchers.IO) { runCatching { visible(ops.list(dir), dir) } }
             if (dir != p.dir) return@launch
             p.entries = result.getOrDefault(emptyList()); p.loaded = dir
             val paths = p.entries.mapTo(HashSet()) { it.path }
@@ -133,6 +151,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openRecents() {
+        searchBase = root
         indexJob?.cancel(); index = recent; results = Results(files = recent); group = null; filter = null; query = ""
         showGone = false; focusSearch = false; indexing = recent.isEmpty(); recents = true; searching = true
         viewModelScope.launch { gridState.scrollToItem(0) }
@@ -176,7 +195,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     fun followDownload(from: Path, to: Path) { runCatching { downloads.relocate(from, to) } }
 
     fun search(from: Path) {
-        recents = false
+        recents = false; searchBase = from
         indexJob?.cancel(); index = emptyList(); results = Results(); indexing = true; searching = true
         group = null; albumsState = LazyGridState()
         indexJob = viewModelScope.launch {
@@ -212,6 +231,31 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         reveal(dir, listOf(zip.name))
     }
 
+    /**
+     * Corre [block] midiendo lo que procesa de [work]. Nada espera a la barra: solo aparece
+     * si pasado un momento la operación sigue, y muestra lo que de verdad lleva.
+     */
+    private suspend fun <T> tracked(work: () -> Long, block: () -> T): Result<T> {
+        var watch: Job? = null
+        val result = withContext(Dispatchers.IO) {
+            val meter = Meter(runCatching(work).getOrDefault(0L))
+            if (meter.total > 0) watch = viewModelScope.launch {
+                kotlinx.coroutines.delay(400)
+                while (true) { progress = meter.fraction; kotlinx.coroutines.delay(100) }
+            }
+            runCatching { measured(meter, block) }
+        }
+        watch?.cancel(); progress = null
+        return result
+    }
+
+    /** Moviendo dentro del mismo almacenamiento solo cambia el nombre: es inmediato y no hay qué medir. */
+    private fun transferWork(items: List<Path>, to: Path, move: Boolean) = items.sumOf {
+        if (!move) treeBytes(it)
+        else if (android.system.Os.stat(it.toString()).st_dev == android.system.Os.stat(to.toString()).st_dev) 0L
+        else treeBytes(it) * 2
+    }
+
     /** Copia o mueve sin reemplazar nunca: si el nombre ya existe, quedan los dos. */
     fun transfer(items: List<Path>, to: Path, move: Boolean, done: (List<String>) -> Unit) {
         val arrived = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -219,7 +263,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         busy = true; cancel.set(false)
         viewModelScope.launch {
             // Sin revisar antes las carpetas de descarga: eso era lo que demoraba.
-            withContext(Dispatchers.IO) { runCatching { ops.transfer(items, to, move, Conflict.KEEP_BOTH) { arrived.add(it) } } }
+            tracked({ transferWork(items, to, move) }) { ops.transfer(items, to, move, Conflict.KEEP_BOTH) { arrived.add(it) } }
                 .onFailure { message = it.message ?: it.toString() }
             val names = arrived.toList()
             done(names)
@@ -290,11 +334,11 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
      * [after] corre apenas termina [block], también si falla a medias. [outputs] es lo que creó:
      * se anota después, sin hacer esperar, para que no cuente como descarga.
      */
-    fun run(after: () -> Unit = {}, outputs: () -> List<Path> = { emptyList() }, block: () -> Unit) {
+    fun run(after: () -> Unit = {}, outputs: () -> List<Path> = { emptyList() }, work: () -> Long = { 0L }, block: () -> Unit) {
         if (!free()) return
         busy = true; cancel.set(false)
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching(block) }.onFailure { message = it.message ?: it.toString() }
+            tracked(work, block).onFailure { message = it.message ?: it.toString() }
             after()
             busy = false; operations++; FolderSizes.invalidate(); refresh()
             withContext(Dispatchers.IO) { runCatching { downloads.created(outputs()) } }
@@ -315,9 +359,7 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
         if (busy) { message = "Hay otra operación en curso. No se eliminó nada: esperá a que termine."; return }
         busy = true; cancel.set(false)
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { ops.deleteAll(items) }
-            }
+            val result = tracked({ items.sumOf { treeCount(it) } }) { ops.deleteAll(items) }
             result.onSuccess { report ->
                 // Avisa a Android para que otras aplicaciones no sigan listando lo borrado.
                 report.removed.chunked(500).forEach { group ->
@@ -365,6 +407,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
         else if (p.selected.isNotEmpty()) p.selected = emptySet() else m.back(p)
     }
     Column(Modifier.fillMaxSize()) {
+        ProgressLine(m)
         Row(Modifier.weight(1f)) {
             m.panels.forEachIndexed { i, panel ->
                 val zip = panel.zip
@@ -421,6 +464,19 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
 private fun Modifier.onTouch(action: () -> Unit) = pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) action()
+    }
+}
+
+/** Línea fina con el porcentaje real; no ocupa nada si no hay nada que esperar. */
+@Composable
+fun ProgressLine(m: BrowserModel) {
+    val value = m.progress ?: return
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(3.dp).background(colors.surfaceVariant)) {
+            Box(Modifier.fillMaxWidth(value).height(3.dp).background(colors.primary))
+        }
+        Text("${(value * 100).toInt()} %", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)
     }
 }
 

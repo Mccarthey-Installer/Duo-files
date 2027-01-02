@@ -25,8 +25,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun FolderPicker(m: BrowserModel, start: Path, label: String, canPick: (Path) -> Boolean, close: () -> Unit, pick: (Path) -> Unit) {
     var dir by remember { mutableStateOf(if (start.startsWith(m.root) && Files.isDirectory(start)) start else m.root) }
-    val listed by produceState<Pair<Path, List<Entry>>?>(null, dir) {
-        value = dir to withContext(Dispatchers.IO) { runCatching { m.ops.list(dir) }.getOrDefault(emptyList()) }
+    val listed by produceState<Pair<Path, List<Entry>>?>(null, dir, m.hideHidden) {
+        value = dir to withContext(Dispatchers.IO) { runCatching { m.visible(m.ops.list(dir), dir) }.getOrDefault(emptyList()) }
     }
     val colors = MaterialTheme.colorScheme
     // «Atrás» sube una carpeta; en la principal cierra.

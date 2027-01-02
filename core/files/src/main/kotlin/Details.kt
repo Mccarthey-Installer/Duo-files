@@ -41,6 +41,6 @@ fun folderSize(dir: Path, cancelled: () -> Boolean = { false }): Long {
 }
 
 /** Número de elementos directos (archivos + carpetas) dentro de la carpeta. */
-fun folderChildCount(dir: Path): Int = try {
-    Files.newDirectoryStream(dir).use { it.count() }
+fun folderChildCount(dir: Path, hideHidden: Boolean = false): Int = try {
+    Files.newDirectoryStream(dir).use { all -> all.count { !hideHidden || !it.fileName.toString().startsWith(".") } }
 } catch (_: Exception) { 0 }

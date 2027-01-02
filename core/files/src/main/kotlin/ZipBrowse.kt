@@ -78,6 +78,7 @@ fun extractItem(zip: Path, item: ZipItem, destDir: Path, password: String = "", 
                             val n = input.read(buffer)
                             if (n < 0) break
                             output.write(buffer, 0, n)
+                            advance(n.toLong())
                         }
                     }
                 }
@@ -99,13 +100,24 @@ fun extractItem(zip: Path, item: ZipItem, destDir: Path, password: String = "", 
 fun removeZipEntries(zip: Path, paths: List<String>) {
     val temp = Files.createTempFile(zip.parent, ".duo-", ".tmp")
     try {
-        Files.copy(zip, temp, StandardCopyOption.REPLACE_EXISTING)
+        Files.newInputStream(zip).use { input ->
+            Files.newOutputStream(temp).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    output.write(buffer, 0, n)
+                    advance(n.toLong())
+                }
+            }
+        }
         ZipFile(temp.toFile()).use { file ->
             val names = file.fileHeaders.map { it.fileName }.filter { name ->
                 val path = name.split('/').filter { it.isNotEmpty() }.joinToString("/")
                 paths.any { path == it || path.startsWith("$it/") }
             }
-            file.removeFiles(names)
+            val monitor = file.progressMonitor
+            followProgress({ monitor.workCompleted }) { file.removeFiles(names) }
         }
         publishKeepingBackup(temp, zip)
     } finally { Files.deleteIfExists(temp) }

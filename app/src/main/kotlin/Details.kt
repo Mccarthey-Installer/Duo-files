@@ -31,6 +31,7 @@ object FolderSizes {
     private val known = ConcurrentHashMap<String, Triple<Int, Long, Int>>() // gen, size, childCount
     private val slots = Semaphore(2)
 
+    @Volatile var hideHidden = false
     fun invalidate() { generation++ }
     fun last(path: String) = known[path]?.second
     fun lastCount(path: String) = known[path]?.third
@@ -41,7 +42,7 @@ object FolderSizes {
         return slots.withPermit {
             withContext(Dispatchers.IO) {
                 val size = runCatching { folderSize(entry.path) { !isActive } }.getOrNull()
-                val count = runCatching { folderChildCount(entry.path) }.getOrDefault(0)
+                val count = runCatching { folderChildCount(entry.path, hideHidden) }.getOrDefault(0)
                 ensureActive()
                 size?.also { known[key] = Triple(wanted, it, count) }
             }
@@ -54,7 +55,7 @@ object FolderSizes {
         return slots.withPermit {
             withContext(Dispatchers.IO) {
                 val size = runCatching { folderSize(entry.path) { !isActive } }.getOrNull() ?: 0L
-                val count = runCatching { folderChildCount(entry.path) }.getOrDefault(0)
+                val count = runCatching { folderChildCount(entry.path, hideHidden) }.getOrDefault(0)
                 ensureActive()
                 known[key] = Triple(wanted, size, count)
                 count

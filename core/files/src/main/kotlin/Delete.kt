@@ -48,7 +48,7 @@ fun FileOps.deleteAll(
     val removed = ArrayList<Path>()
 
     fun unlink(p: Path): Boolean = try {
-        remover(p); removed.add(p); true
+        remover(p); removed.add(p); advance(1); true
     } catch (e: NoSuchFileException) { true }
 
     /** true si [p] ya no está. */

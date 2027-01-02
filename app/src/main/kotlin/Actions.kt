@@ -80,7 +80,7 @@ fun Actions(m: BrowserModel) {
             val original = originalName(backup.name)!!
             val exists = Files.exists(backup.resolveSibling(original))
             dialog("Restaurar original", if (exists) "Reemplazar" else "Restaurar", true, onOk = {
-                done(); m.run(outputs = { listOf(backup.resolveSibling(original)) }) {
+                done(); m.run(outputs = { listOf(backup.resolveSibling(original)) }, work = { treeBytes(backup) * 2 }) {
                     restoreBackup(backup, exists) { m.cancelled() }
                     m.message = "Se restauró “$original”. La copia de seguridad se conserva."
                 }
@@ -173,7 +173,9 @@ fun Actions(m: BrowserModel) {
                     val overwrite = replace; val key = if (protect) password else ""
                     var made = false
                     // Solo si terminó bien: la lista baja hasta el ZIP y lo marca en verde, sin abrirlo.
-                    done(); m.run(after = { if (made) m.showZip(output) }, outputs = { if (made) listOf(output) else emptyList() }) {
+                    done(); m.run(after = { if (made) m.showZip(output) }, outputs = { if (made) listOf(output) else emptyList() },
+                        // Con clave se vuelve a leer todo para comprobarlo.
+                        work = { a.items.sumOf { treeBytes(it) } * (if (key.isEmpty()) 1 else 2) }) {
                         compress(a.items, output, key, overwrite) { m.cancelled() }
                         made = true
                     }
@@ -219,7 +221,7 @@ fun Actions(m: BrowserModel) {
             }
             dialog("Extraer ZIP", "Extraer", locked == false || (locked == true && password.isNotEmpty()), onOk = {
                 done(); val extracted = ArrayList<Path>()
-                m.run(outputs = { extracted }) { a.items.forEach { extracted.add(extract(it, folder, password) { m.cancelled() }) } }
+                m.run(outputs = { extracted }, work = { a.items.sumOf { zipBytes(it) } }) { a.items.forEach { extracted.add(extract(it, folder, password) { m.cancelled() }) } }
             }) {
                 if (locked == true) PasswordField(password, { password = it }, "Contraseña")
                 TextButton({

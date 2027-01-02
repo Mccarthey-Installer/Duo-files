@@ -44,14 +44,16 @@ fun nextBackupPath(target: Path): Path {
     return backupAt(target, n)
 }
 
-internal fun sameContent(a: Path, b: Path): Boolean {
+internal fun sameContent(a: Path, b: Path, read: (Long) -> Unit = {}): Boolean {
     if (!Files.isRegularFile(a) || !Files.isRegularFile(b) || Files.size(a) != Files.size(b)) return false
     Files.newInputStream(a).buffered().use { x ->
         Files.newInputStream(b).buffered().use { y ->
+            var pending = 0L
             while (true) {
                 val c = x.read()
                 if (c != y.read()) return false
-                if (c < 0) return true
+                if (c < 0) { read(pending); return true }
+                if (++pending == 65536L) { read(pending); pending = 0 }
             }
         }
     }

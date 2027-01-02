@@ -111,6 +111,7 @@ class FileOps(
                         val n = i.read(buffer)
                         if (n < 0) break
                         o.write(buffer, 0, n)
+                        advance(n.toLong())
                     }
                 } }
                 return FileVisitResult.CONTINUE
@@ -122,7 +123,7 @@ class FileOps(
         Files.walk(source).use { paths ->
             paths.filter { Files.isRegularFile(it) }.forEach {
                 val other = if (it == source) copy else copy.resolve(source.relativize(it))
-                if (!sameContent(it, other)) throw IOException("La copia no coincide: $it")
+                if (!sameContent(it, other, ::advance)) throw IOException("La copia no coincide: $it")
             }
         }
     }

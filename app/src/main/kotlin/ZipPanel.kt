@@ -187,7 +187,7 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
         val close = { everything = false }
         fun extractTo(to: Path, show: (Path) -> Unit) {
             var out: Path? = null
-            m.run(after = { out?.let(show) }, outputs = { listOfNotNull(out) }) {
+            m.run(after = { out?.let(show) }, outputs = { listOfNotNull(out) }, work = { zipBytes(zip.file) }) {
                 out = extract(zip.file, to, zip.password) { m.cancelled() }
             }
         }

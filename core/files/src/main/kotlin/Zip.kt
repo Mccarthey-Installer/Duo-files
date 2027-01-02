@@ -59,7 +59,7 @@ fun compress(sources: List<Path>, output: Path, password: String = "", overwrite
                     else if (password.isNotEmpty()) { params.isEncryptFiles = true; params.encryptionMethod = EncryptionMethod.AES }
                     zip.putNextEntry(params)
                     if (!dir) Files.newInputStream(p).use { input ->
-                        while (true) { check(); val n = input.read(buffer); if (n < 0) break; zip.write(buffer, 0, n) }
+                        while (true) { check(); val n = input.read(buffer); if (n < 0) break; zip.write(buffer, 0, n); advance(n.toLong()) }
                     }
                     zip.closeEntry()
                 }
@@ -81,7 +81,12 @@ private fun verifyEncrypted(zip: Path, password: String, cancelled: () -> Boolea
             if (header.isDirectory) continue
             if (!header.isEncrypted) throw java.io.IOException("Un archivo quedó sin cifrar: ${header.fileName}")
             file.getInputStream(header).use { input ->
-                while (input.read(buffer) >= 0) if (cancelled()) throw Cancelled()
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (cancelled()) throw Cancelled()
+                    advance(n.toLong())
+                }
             }
         }
     }
@@ -107,6 +112,7 @@ fun extract(zip: Path, destDir: Path, password: String = "", cancelled: () -> Bo
                             val n = input.read(buffer)
                             if (n < 0) break
                             output.write(buffer, 0, n)
+                            advance(n.toLong())
                         }
                     }
                 }

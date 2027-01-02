@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,7 +32,9 @@ import kotlinx.coroutines.withContext
 
 class Results(val folders: List<Entry> = emptyList(), val files: List<Entry> = emptyList(),
     /** Los mismos archivos agrupados por carpeta. */
-    val groups: List<FolderGroup> = emptyList())
+    val groups: List<FolderGroup> = emptyList(),
+    /** Cuántos elementos hay para buscar, ya sin los ocultos. */
+    val total: Int = 0)
 
 private fun iconOf(mode: ViewMode) = when (mode) {
     ViewMode.LIST -> R.drawable.ic_view_list
@@ -58,8 +61,9 @@ fun SearchScreen(m: BrowserModel) {
     fun keyNow() = if (m.recents) "RECENT" else viewKey(activeFilter(m.query, m.filter))
     fun view(): ViewSetting {
         val key = keyNow()
-        // «Reciente» empieza como lista.
-        return chosenViews[key] ?: if (key == "RECENT" && prefs.getString("view_RECENT", null) == null)
+        // «Reciente» y «Carpetas» empiezan como lista.
+        val asList = key == "RECENT" || key == SearchFilter.FOLDERS.name
+        return chosenViews[key] ?: if (asList && prefs.getString("view_$key", null) == null)
             ViewSetting(ViewMode.LIST, false) else savedView(key) { prefs.all[it] }
     }
     fun setView(next: ViewSetting) {
@@ -68,11 +72,17 @@ fun SearchScreen(m: BrowserModel) {
         prefs.edit().putString("view_$key", next.mode.name).putBoolean("viewLarge_$key", next.large).apply()
     }
     var choosing by remember { mutableStateOf(false) }
-    val results by produceState(m.results, m.query, m.index, m.filter) {
+    val results by produceState(m.results, m.query, m.index, m.filter, m.hideHidden, m.operations) {
         val query = m.query; val index = m.index; val type = activeFilter(query, m.filter)
         value = withContext(Dispatchers.Default) {
-            if (m.recents && query.isEmpty() && type == null) Results(files = index.sortedByDescending { it.modified })
-            else searchHits(index, query, type).let { Results(it.folders, it.files, groupByFolder(it.files)) }
+            val shown = m.visible(index, m.searchBase)
+            if (m.recents && query.isEmpty() && type == null) Results(files = shown.sortedByDescending { it.modified }, total = shown.size)
+            // «Carpetas» es lo mismo que se ve al entrar al almacenamiento interno.
+            else if (type == SearchFilter.FOLDERS) {
+                val inside = withContext(Dispatchers.IO) { runCatching { m.visible(m.ops.list(m.root), m.root) }.getOrDefault(emptyList()) }
+                val (folders, files) = inside.partition { it.isDirectory }
+                Results(folders, files, total = shown.size)
+            } else searchHits(shown, query, type).let { Results(it.folders, it.files, groupByFolder(it.files), shown.size) }
         }
         // Si se está arriba del todo, las descargas nuevas deben quedar a la vista.
         if (m.recents && m.gridState.firstVisibleItemIndex == 0 && m.gridState.firstVisibleItemScrollOffset == 0)
@@ -145,6 +155,8 @@ fun SearchScreen(m: BrowserModel) {
     @Composable
     fun cell(thumb: Entry, key: Path, name: String, click: () -> Unit, go: (() -> Unit)?) {
         val mark = if (m.picked.isNotEmpty()) key in m.picked else null
+        // En «Carpetas» se navega como en un panel: cantidad en cada carpeta y sin «Ir».
+        val browsing = !m.recents && activeFilter(m.query, m.filter) == SearchFilter.FOLDERS
         val touch = Modifier.fillMaxWidth().combinedClickable(
             onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() }, onLongClick = { toggle(key) })
         val (mode, large) = view()
@@ -171,7 +183,8 @@ fun SearchScreen(m: BrowserModel) {
                 if (go != null) Details(thumb)
                 if (mode == ViewMode.DETAIL) Text("${thumb.path.parent}", style = MaterialTheme.typography.bodySmall)
             }
-            if (go != null && m.picked.isEmpty()) TextButton(go) { Text("Ir") }
+            if (browsing) FolderChildCount(thumb, withLabel = false)
+            else if (go != null && m.picked.isEmpty()) TextButton(go) { Text("Ir") }
         }
     }
     @Composable
@@ -210,6 +223,7 @@ fun SearchScreen(m: BrowserModel) {
     val columns = if (current.mode == ViewMode.GRID) GridCells.Adaptive(if (current.large) 160.dp else 104.dp) else GridCells.Fixed(1)
 
     Column(Modifier.fillMaxSize()) {
+        ProgressLine(m)
         Row {
             TextButton({ back() }) { Text("←") }
             OutlinedTextField(m.query, { m.query = it; m.group = null }, Modifier.weight(1f).then(autoKeyboard(m.focusSearch) { m.focusSearch = false }), singleLine = true,
@@ -243,7 +257,8 @@ fun SearchScreen(m: BrowserModel) {
             TextButton({ m.picked = emptySet() }) { Text("Cancelar") }
         } else
         Text((if (m.indexing) "Buscando… " else "") + if (m.recents && m.index.isEmpty() && !m.indexing) "Todavía no se detectaron descargas"
-            else if (m.query.isEmpty() && m.filter == null) "${m.index.size} elementos"
+            else if (m.query.isEmpty() && m.filter == null) "${results.total} elementos"
+            else if (activeFilter(m.query, m.filter) == SearchFilter.FOLDERS) "${results.folders.size} carpetas · ${results.files.size} archivos"
             else if (folder != null) "${folderName(folder.dir)} (${folder.files.size})"
             else if (albums) "${results.files.size} archivos · ${results.groups.size} carpetas"
             else "${results.folders.size + results.files.size} resultados",
@@ -283,6 +298,14 @@ fun SearchScreen(m: BrowserModel) {
                         setView(view().copy(large = big))
                     }
                 }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("Otros", color = MaterialTheme.colorScheme.primary)
+            // Vale para todo: uno o dos paneles, el buscador y al elegir carpeta.
+            Row(Modifier.fillMaxWidth().toggleable(m.hideHidden) { m.changeHidden(it) }.padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Ocultar archivos ocultos", Modifier.weight(1f))
+                Checkbox(m.hideHidden, null, colors = CheckboxDefaults.colors(checkedColor = SelectGreen))
             }
         }
     }

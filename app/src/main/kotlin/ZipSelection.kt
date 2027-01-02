@@ -40,14 +40,16 @@ private fun BrowserModel.reloadZip(file: Path) = panels.forEach { p ->
 private fun BrowserModel.take(zip: ZipView, items: List<ZipItem>, to: Path, move: Boolean, show: (List<String>) -> Unit) {
     val out = ArrayList<Path>()
     var removed = false
-    run(after = { show(out.map { it.fileName.toString() }); if (removed) reloadZip(zip.file) }, outputs = { out }) {
+    run(after = { show(out.map { it.fileName.toString() }); if (removed) reloadZip(zip.file) }, outputs = { out }, work = {
+        items.sumOf { zipBytes(zip.file, it.path) } + if (move) removeWork(zip.file, items.map { it.path }) else 0L
+    }) {
         items.forEach { out.add(extractItem(zip.file, it, to, zip.password) { cancelled() }) }
         if (move) { removeZipEntries(zip.file, items.map { it.path }); removed = true }
     }
 }
 
 private fun BrowserModel.remove(zip: ZipView, items: List<ZipItem>) =
-    run(after = { reloadZip(zip.file) }) { removeZipEntries(zip.file, items.map { it.path }) }
+    run(after = { reloadZip(zip.file) }, work = { removeWork(zip.file, items.map { it.path }) }) { removeZipEntries(zip.file, items.map { it.path }) }
 
 /** La misma franja de los paneles, para lo marcado dentro de un ZIP. */
 @Composable
