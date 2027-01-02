@@ -138,9 +138,6 @@ fun SearchScreen(m: BrowserModel) {
     }
     BackHandler { if (m.picked.isNotEmpty()) m.picked = emptySet() else back() }
 
-    fun reveal(e: Entry) {
-        m.closeSearch(); m.open(panel, e.path.parent); panel.selected = setOf(e.path); m.action = null
-    }
     fun open(e: Entry) {
         if (e.isDirectory) { m.closeSearch(); m.open(panel, e.path) }
         else if (isBackupName(e.path.name)) m.picked = setOf(e.path)
@@ -154,9 +151,9 @@ fun SearchScreen(m: BrowserModel) {
 
     /** Un resultado con la vista elegida. */
     @Composable
-    fun cell(thumb: Entry, key: Path, name: String, click: () -> Unit, go: (() -> Unit)?) {
+    fun cell(thumb: Entry, key: Path, name: String, click: () -> Unit) {
         val mark = if (m.picked.isNotEmpty()) key in m.picked else null
-        // En «Carpetas» se navega como en un panel: cantidad en cada carpeta y sin «Ir».
+        // En «Carpetas» se navega como en un panel: cantidad en cada carpeta.
         val browsing = !m.recents && activeFilter(m.query, m.filter) == SearchFilter.FOLDERS
         val touch = Modifier.fillMaxWidth().combinedClickable(
             onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() }, onLongClick = { toggle(key) })
@@ -173,7 +170,6 @@ fun SearchScreen(m: BrowserModel) {
         } else if (m.recents) Row(touch.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             RecentIcon(thumb, if (large) 64.dp else 48.dp, side)
             RecentText(thumb, mode == ViewMode.DETAIL, Modifier.weight(1f))
-            if (mode == ViewMode.DETAIL && go != null && m.picked.isEmpty()) TextButton(go) { Text("Ir") }
             // Casilla fija a la derecha del peso: marca solo este archivo, sin abrir menús.
             Checkbox(key in m.picked, { toggle(key) }, colors = CheckboxDefaults.colors(checkedColor = SelectGreen))
         } else Row(touch.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -181,15 +177,14 @@ fun SearchScreen(m: BrowserModel) {
             Thumbnail(thumb, Modifier.size(if (large) 80.dp else 44.dp), side)
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 Text(name)
-                if (go != null) Details(thumb)
+                Details(thumb)
                 if (mode == ViewMode.DETAIL) Text("${thumb.path.parent}", style = MaterialTheme.typography.bodySmall)
             }
             if (browsing) FolderChildCount(thumb, withLabel = false)
-            else if (go != null && m.picked.isEmpty()) TextButton(go) { Text("Ir") }
         }
     }
     @Composable
-    fun result(e: Entry) = cell(e, e.path, e.path.name, { open(e) }, { reveal(e) })
+    fun result(e: Entry) = cell(e, e.path, e.path.name, { open(e) })
     /** Una carpeta de la categoría: portada con su archivo más reciente, nombre y cantidad. */
     @Composable
     fun album(g: FolderGroup) {

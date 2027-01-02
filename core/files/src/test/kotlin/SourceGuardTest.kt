@@ -23,6 +23,7 @@ class SourceGuardTest {
         val screen = Files.readString(dir.resolve("SearchScreen.kt"))
         assertFalse("En esta carpeta" in screen || "En todo el almacenamiento" in screen)
         assertTrue("SearchField(m.query" in screen)
+        assertFalse("\"Ir\"" in screen)
         assertTrue("SearchField(query" in Files.readString(dir.resolve("Editor.kt")))
     }
 
