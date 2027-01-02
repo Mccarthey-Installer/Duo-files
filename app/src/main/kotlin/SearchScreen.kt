@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -152,11 +154,15 @@ fun SearchScreen(m: BrowserModel) {
     /** Un resultado con la vista elegida. */
     @Composable
     fun cell(thumb: Entry, key: Path, name: String, click: () -> Unit) {
-        val mark = if (m.picked.isNotEmpty()) key in m.picked else null
+        // «Reciente» marca como un panel: fila pintada, sin círculos.
+        val mark = if (m.picked.isNotEmpty() && !m.recents) key in m.picked else null
+        val shade = if (m.recents && key in m.picked) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
         // En «Carpetas» se navega como en un panel: cantidad en cada carpeta.
         val browsing = !m.recents && activeFilter(m.query, m.filter) == SearchFilter.FOLDERS
-        val touch = Modifier.fillMaxWidth().combinedClickable(
-            onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() }, onLongClick = { toggle(key) })
+        val touch = Modifier.fillMaxWidth().background(shade).combinedClickable(
+            onClick = { if (m.picked.isNotEmpty()) toggle(key) else click() },
+            // Como en un panel: mantener presionado marca y nunca desmarca.
+            onLongClick = { if (!m.recents || key !in m.picked) toggle(key) })
         val (mode, large) = view()
         // Píxeles de la miniatura según el tamaño en pantalla.
         val side = if (mode == ViewMode.GRID && large) 540 else if (large || mode == ViewMode.GRID) 384 else 192
@@ -237,7 +243,7 @@ fun SearchScreen(m: BrowserModel) {
                 }, { Text(type.label) })
             }
         }
-        if (selecting) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (selecting && !m.recents) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton({ val every = all().toSet(); m.picked = if (m.picked.containsAll(every)) emptySet() else every }) { Text("Todo") }
             Text("Se seleccionó ${m.picked.size}" + if (!albums) "" else
                 " · carpetas: ${results.groups.count { g -> g.files.any { it.path in m.picked } }}", Modifier.weight(1f))
@@ -267,6 +273,10 @@ fun SearchScreen(m: BrowserModel) {
             }
             FastScrollbar(scroll)
             }
+        }
+        if (selecting && m.recents) Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ m.picked = emptySet() }) { Text("✕ ${m.picked.size}") }
+            TextButton({ m.picked = all().toSet() }) { Text("Seleccionar todo") }
         }
         if (selecting) ActionBar(m, { chosen() }, act = { act(it) }) {
             val shareable = chosen().filter { !Files.isDirectory(it) }
