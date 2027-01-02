@@ -268,13 +268,16 @@ fun SearchScreen(m: BrowserModel) {
         // Cada lista conserva su posición: al volver de una carpeta o del visor queda donde estaba.
         if (m.recents && m.showGone) GoneList(m.gone, Modifier.weight(1f)) { m.forgetGone() }
         else key(scroll) {
-            LazyVerticalGrid(columns, modifier = Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(8.dp),
+            Row(Modifier.weight(1f)) {
+            LazyVerticalGrid(columns, modifier = Modifier.weight(1f).fillMaxHeight(), state = scroll, contentPadding = PaddingValues(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (albums) items(results.groups, key = { "g" + it.dir }) { album(it) }
                 else {
                     items(results.folders, key = { "d" + it.path }) { result(it) }
                     items(folder?.files ?: results.files, key = { "f" + it.path }) { result(it) }
                 }
+            }
+            FastScrollbar(scroll)
             }
         }
         if (selecting) ActionBar(m, { chosen() }, act = { act(it) }) {
