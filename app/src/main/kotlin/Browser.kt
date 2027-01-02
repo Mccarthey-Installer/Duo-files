@@ -426,8 +426,7 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                         else if (isBackupName(e.path.name)) panel.selected = setOf(e.path)
                         else m.openFile(context, e.path) { m.openZip(panel, e.path) }
                     },
-                    hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path) },
-                    onToggle = { e -> m.active = i; panel.selected = panel.selected.toggle(e.path) })
+                    hold = { e -> m.active = i; panel.selected = panel.selected.add(e.path) })
             }
         }
         val marked = p.zip?.takeIf { it.selected.isNotEmpty() }
@@ -489,8 +488,7 @@ private fun ToolbarIcon(icon: Int, label: String, enabled: Boolean = true, onCli
 
 @Composable
 private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: Modifier,
-                      up: () -> Unit, back: () -> Unit, tap: (Entry) -> Unit, hold: (Entry) -> Unit,
-                      onToggle: (Entry) -> Unit = {}) {
+                      up: () -> Unit, back: () -> Unit, tap: (Entry) -> Unit, hold: (Entry) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val green = if (colors.surface.luminance() < 0.5f) Color(0xFF6EDC82) else Color(0xFF146C2E)
     val folders = panel.entries.count { it.isDirectory }
@@ -539,12 +537,6 @@ private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: 
                     if (e.isDirectory) {
                         FolderChildCount(e, withLabel = single,
                             tint = if (e.path.name in panel.arrived) green else Color.Unspecified)
-                    }
-                    // Casillas siempre visibles en modo un panel.
-                    if (single) {
-                        Box(Modifier.clickable { onToggle(e) }.padding(start = 4.dp)) {
-                            SelectCircle(e.path in panel.selected)
-                        }
                     }
                 }
             }

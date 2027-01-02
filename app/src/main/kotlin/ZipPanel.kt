@@ -178,7 +178,6 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
                         Text(item.name, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
                         Text(detailLine(item.modified, item.size), style = MaterialTheme.typography.labelSmall)
                     }
-                    if (m.single && zip.selected.isNotEmpty()) SelectCircle(picked)
                 }
             }
         }
