@@ -147,14 +147,14 @@ fun SearchScreen(m: BrowserModel) {
     BackHandler { if (m.picked.isNotEmpty()) m.picked = emptySet() else back() }
 
     fun open(e: Entry) {
-        if (e.isDirectory) { m.closeSearch(); m.open(panel, e.path) }
+        if (e.isDirectory) m.openFolderOutside(e.path)
         else if (isBackupName(e.path.name)) m.picked = setOf(e.path)
         else if (kindOf(e.path) != null) {
             // Al deslizar se sigue el mismo orden de la cuadrícula (más recientes primero).
             m.viewingOrder = (opened()?.files ?: m.results.files).map { it.path }
             m.viewing = e.path
         }
-        else m.openFile(context, e.path) { m.closeSearch(); m.open(panel, e.path.parent); m.openZip(panel, e.path) }
+        else m.openFile(context, e.path) { m.openZipOutside(e.path) }
     }
 
     /** Un resultado con la vista elegida. */

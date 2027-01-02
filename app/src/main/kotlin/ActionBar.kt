@@ -34,7 +34,9 @@ fun ActionBar(m: BrowserModel, selection: () -> List<Path>, act: (Op) -> Unit, s
                         when (item) {
                             MenuItem.OPEN -> one?.let {
                                 m.opened(panel, it.name); done()
-                                if (Files.isDirectory(it)) m.open(panel, it) else m.openFile(context, it) { m.openZip(panel, it) }
+                                val outside = m.searching
+                                if (!Files.isDirectory(it)) m.openFile(context, it) { if (outside) m.openZipOutside(it) else m.openZip(panel, it) }
+                                else if (outside) m.openFolderOutside(it) else m.open(panel, it)
                             }
                             MenuItem.EDIT -> one?.let { m.opened(panel, it.name); done(); m.viewing = it }
                             MenuItem.OPEN_WITH -> one?.let { openWith(context, it); done() }

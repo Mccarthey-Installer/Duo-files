@@ -67,7 +67,7 @@ fun locate(c: Context, uri: Uri, source: External): Path {
 /** Muestra lo recibido en el panel activo, igual que si se tocara dentro de la app. */
 fun BrowserModel.showIncoming(file: Path) {
     closeSearch(); sharing = null; action = null; zipPrompt = null; apkPrompt = null
-    val p = panels[active]
+    val p = preferredPanel()
     val temporary = file.startsWith(getApplication<android.app.Application>().cacheDir.toPath())
     if (!temporary) {
         open(p, file.parent)

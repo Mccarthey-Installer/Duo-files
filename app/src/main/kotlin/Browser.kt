@@ -54,7 +54,8 @@ class Panel(start: Path) {
 class BrowserModel(app: Application) : AndroidViewModel(app) {
     val root: Path = Environment.getExternalStorageDirectory().toPath()
     val panels = listOf(Panel(root), Panel(root))
-    var active by mutableStateOf(0)
+    // El segundo panel es el predeterminado.
+    var active by mutableStateOf(1)
     var busy by mutableStateOf(false)
     /** De 0 a 1 mientras una operación tarda lo suficiente para mostrarlo; si no, null. */
     var progress by mutableStateOf<Float?>(null)
@@ -233,10 +234,26 @@ class BrowserModel(app: Application) : AndroidViewModel(app) {
     /** Lleva el panel activo a [dir] y marca en verde lo que llegó, hasta salir de esa carpeta. */
     fun reveal(dir: Path, names: List<String>) {
         if (names.isEmpty()) return
+        val fromOutside = searching
         closeSearch(); sharing = null
-        val p = panels[active]
+        val p = if (fromOutside) preferredPanel() else panels[active]
         open(p, dir)
         p.arrived = p.arrived.union(names); p.scrollTo = names.first()
+    }
+
+    /**
+     * Lo que llega de fuera de los paneles (buscador, «Reciente», «Abrir con») se abre en el
+     * segundo panel; con un solo panel, en el que está a la vista.
+     */
+    fun preferredPanel(): Panel {
+        if (!single) active = 1
+        return panels[active]
+    }
+    fun openFolderOutside(dir: Path) { closeSearch(); open(preferredPanel(), dir) }
+    fun openZipOutside(zip: Path) {
+        closeSearch()
+        val p = preferredPanel()
+        open(p, zip.parent); openZip(p, zip)
     }
 
     /** Si el ZIP quedó en la carpeta del otro panel, se muestra ahí y no se mueve el actual. */
