@@ -156,7 +156,7 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
         Text(summary, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         TextButton({ activate(); if (m.free()) everything = true }) { Text(if (m.single) "Extraer todo…" else "Extraer todo al otro panel") }
-        LazyColumn(state = zip.scroll.getOrPut(zip.inner) { LazyListState() }) {
+        Compact { LazyColumn(state = zip.scroll.getOrPut(zip.inner) { LazyListState() }) {
             items(children, key = { it.path }) { item ->
                 val picked = item.path in zip.selected
                 Row(Modifier.fillMaxWidth().background(if (picked) colors.secondaryContainer else colors.surface).combinedClickable(
@@ -180,7 +180,7 @@ fun ZipPanel(m: BrowserModel, panel: Panel, zip: ZipView, active: Boolean, modif
                     }
                 }
             }
-        }
+        } }
     }
     if (everything) {
         val close = { everything = false }

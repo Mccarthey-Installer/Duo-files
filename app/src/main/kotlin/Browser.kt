@@ -556,7 +556,7 @@ private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: 
             val at = panel.entries.indexOfFirst { it.path.name == panel.scrollTo }
             if (at >= 0) { panel.scroll(panel.dir).scrollToItem(at); panel.scrollTo = null }
         }
-        if (panel.loaded == panel.dir) LazyColumn(state = panel.scroll(panel.dir)) {
+        if (panel.loaded == panel.dir) Compact { LazyColumn(state = panel.scroll(panel.dir)) {
             items(panel.entries, key = { it.path.toString() }) { e ->
                 Row(Modifier.fillMaxWidth()
                     .background(if (e.path in panel.selected) colors.secondaryContainer else colors.surface)
@@ -575,7 +575,7 @@ private fun PanelView(panel: Panel, active: Boolean, single: Boolean, modifier: 
                     }
                 }
             }
-        }
+        } }
     }
 }
 
