@@ -24,6 +24,8 @@ class SourceGuardTest {
         assertFalse("En esta carpeta" in screen || "En todo el almacenamiento" in screen)
         assertTrue("SearchField(m.query" in screen)
         assertFalse("\"Ir\"" in screen)
+        // En Recientes no hay casillas fijas: se marca manteniendo presionado.
+        assertFalse("Checkbox(key in m.picked" in screen)
         assertTrue("SearchField(query" in Files.readString(dir.resolve("Editor.kt")))
     }
 

@@ -168,10 +168,9 @@ fun SearchScreen(m: BrowserModel) {
             Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall)
         } else if (m.recents) Row(touch.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (mark != null) SelectCircle(mark)
             RecentIcon(thumb, if (large) 64.dp else 48.dp, side)
             RecentText(thumb, mode == ViewMode.DETAIL, Modifier.weight(1f))
-            // Casilla fija a la derecha del peso: marca solo este archivo, sin abrir menús.
-            Checkbox(key in m.picked, { toggle(key) }, colors = CheckboxDefaults.colors(checkedColor = SelectGreen))
         } else Row(touch.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (mark != null) SelectCircle(mark)
             Thumbnail(thumb, Modifier.size(if (large) 80.dp else 44.dp), side)
