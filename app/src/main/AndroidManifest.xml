@@ -134,9 +134,9 @@
         <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\..*\\.APK"/>
       </intent-filter>
     </activity>
+    <!-- Selector: aparece junto a Galería o Mis archivos cuando otra app pide un archivo. -->
     <activity android:name=".PickActivity" android:exported="true" android:label="Dúo Files"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
-      <!-- «Abrir desde»: entregar archivos a otras apps. -->
       <intent-filter>
         <action android:name="android.intent.action.GET_CONTENT"/>
         <category android:name="android.intent.category.DEFAULT"/>

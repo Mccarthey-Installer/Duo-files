@@ -17,11 +17,11 @@ import app.duofiles.core.files.*
 import java.nio.file.Path
 
 /** Carpetas donde se guardan descargas: Android no avisa de lo que bajan otras apps. */
-fun downloadLog(context: Context, root: Path) = DownloadLog(context.filesDir.toPath().resolve("downloads.tsv"), listOf(
+fun downloadLog(context: Context, root: Path, readOnly: Boolean = false) = DownloadLog(context.filesDir.toPath().resolve("downloads.tsv"), listOf(
     "Download", "Bluetooth", "Telegram", "snaptube", "SnapTube Video", "SnapTube Audio",
     "Documents", "DCIM", "Pictures", "Movies", "Music", "Recordings",
     "Android/media/com.whatsapp/WhatsApp", "Android/media/com.whatsapp.w4b/WhatsApp Business",
-).map { root.resolve(it) })
+).map { root.resolve(it) }, readOnly)
 
 /** Fecha en que Android registró cada archivo; se consulta solo si aparece alguno nuevo. */
 fun mediaDates(context: Context): (Path) -> Long? {

@@ -24,8 +24,15 @@ fun changeTime(path: Path): Long? = runCatching { (Files.getAttribute(path, "uni
 private val partial = listOf(".crdownload", ".part", ".partial", ".tmp", ".download", ".temp")
 private val skipped = setOf("Sent", "Private", "WhatsApp Voice Notes", "WhatsApp Stickers")
 
+/** ¿La app que pide el archivo admite este tipo? Acepta comodines como «imagen». */
+fun mimeAccepted(mime: String, accepted: List<String>) = accepted.any {
+    it == "*/*" || it.equals(mime, true) || (it.endsWith("/*") && mime.startsWith(it.dropLast(1), true))
+}
+
 /** Historial de lo que aparece en las carpetas de descarga. Se guarda en [store]. */
-class DownloadLog(private val store: Path, private val roots: List<Path>) {
+class DownloadLog(private val store: Path, private val roots: List<Path>,
+    /** El selector de archivos consulta sin escribir, para no pisar el historial de la app. */
+    private val readOnly: Boolean = false) {
     private val items = LinkedHashMap<Path, Download>()
     /** Copia de solo lectura: la pantalla la consulta sin esperar a que termine un recorrido. */
     @Volatile private var view = emptyList<Download>()
@@ -146,6 +153,7 @@ class DownloadLog(private val store: Path, private val roots: List<Path>) {
 
     private fun save() {
         view = items.values.toList()
+        if (readOnly) return
         val lines = view.map { "${it.state}\t${it.added}\t${it.size}\t${URLEncoder.encode(it.path.toString(), "UTF-8")}" +
             (it.modified?.let { m -> "\t$m" } ?: "") }
         if (lines == written) return
