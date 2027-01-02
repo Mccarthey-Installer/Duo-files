@@ -16,6 +16,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -367,8 +370,9 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
                 val zip = panel.zip
                 // Una sola línea entre los dos paneles; el activo se distingue por su encabezado.
                 if (!m.single && i > 0) VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
-                if (!m.single || i == m.active) if (zip != null) ZipPanel(m, panel, zip, i == m.active, Modifier.weight(1f)) { m.active = i }
-                else PanelView(panel, i == m.active, m.single, Modifier.weight(1f),
+                val area = Modifier.weight(1f).onTouch { m.active = i }
+                if (!m.single || i == m.active) if (zip != null) ZipPanel(m, panel, zip, i == m.active, area) { m.active = i }
+                else PanelView(panel, i == m.active, m.single, area,
                     up = { m.active = i; if (panel.dir != m.root) m.open(panel, panel.dir.parent) },
                     back = { m.active = i; m.back(panel) },
                     tap = { e ->
@@ -411,6 +415,13 @@ fun Browser(dark: Boolean, toggleTheme: () -> Unit) {
     Actions(m)
     ZipPasswordDialog(m)
     ApkDialog(m)
+}
+
+/** Avisa de cualquier toque, también en el espacio vacío, sin quitárselo a lo que haya debajo. */
+private fun Modifier.onTouch(action: () -> Unit) = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) action()
+    }
 }
 
 @Composable
