@@ -226,12 +226,6 @@ fun SearchScreen(m: BrowserModel) {
                 trailing = { if (m.query.isNotEmpty()) Text("✕", Modifier.clickable { m.query = ""; m.group = null }.padding(8.dp)) })
             IconButton({ choosing = true }) { Icon(painterResource(R.drawable.ic_view_list), "Ver como") }
         }
-        if (m.recents) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Reciente", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
-            if (m.gone.isNotEmpty()) TextButton({ m.showGone = !m.showGone; m.picked = emptySet() }) {
-                Text(if (m.showGone) "Ver descargas" else "No disponibles (${m.gone.size})")
-            }
-        }
         // Alto justo para las categorías, pegadas al buscador: el espacio es para el contenido.
         Row(Modifier.height(40.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
             SearchFilter.entries.filter { !m.recents || it != SearchFilter.FOLDERS }.forEach { type ->
@@ -248,19 +242,20 @@ fun SearchScreen(m: BrowserModel) {
             Text("Se seleccionó ${m.picked.size}" + if (!albums) "" else
                 " · carpetas: ${results.groups.count { g -> g.files.any { it.path in m.picked } }}", Modifier.weight(1f))
             TextButton({ m.picked = emptySet() }) { Text("Cancelar") }
+        } else if (m.recents) {
+            // Sin título ni contador, para que se vea más contenido: solo avisa si no hay nada que listar.
+            if (results.files.isEmpty()) Text(
+                if (m.indexing) "Buscando…" else if (m.index.isEmpty()) "Todavía no se detectaron descargas" else "Sin resultados",
+                Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
         } else
-        Text((if (m.indexing) "Buscando… " else "") + if (m.recents && m.index.isEmpty() && !m.indexing) "Todavía no se detectaron descargas"
-            else if (m.query.isEmpty() && m.filter == null) "${results.total} elementos"
+        Text((if (m.indexing) "Buscando… " else "") + if (m.query.isEmpty() && m.filter == null) "${results.total} elementos"
             else if (activeFilter(m.query, m.filter) == SearchFilter.FOLDERS) "${results.folders.size} carpetas · ${results.files.size} archivos"
             else if (folder != null) "${folderName(folder.dir)} (${folder.files.size})"
             else if (albums) "${results.files.size} archivos · ${results.groups.size} carpetas"
             else "${results.folders.size + results.files.size} resultados",
-            // Misma altura que la barra de selección: la lista no salta al marcar la primera casilla.
-            (if (m.recents) Modifier.heightIn(min = 48.dp).wrapContentHeight() else Modifier).padding(horizontal = 12.dp),
-            style = MaterialTheme.typography.labelMedium)
+            Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelMedium)
         // Cada lista conserva su posición: al volver de una carpeta o del visor queda donde estaba.
-        if (m.recents && m.showGone) GoneList(m.gone, Modifier.weight(1f)) { m.forgetGone() }
-        else key(scroll) {
+        key(scroll) {
             Row(Modifier.weight(1f)) {
             LazyVerticalGrid(columns, modifier = Modifier.weight(1f).fillMaxHeight(), state = scroll, contentPadding = PaddingValues(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
